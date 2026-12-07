@@ -84,6 +84,8 @@ claude plugin update relay@relay-harness
 python -m unittest discover -s scripts/tests
 ```
 
+CI runs only this command, on Linux, Windows, and macOS. It does not run the `claude plugin` commands below, because they are not tested without a Claude Code login. Run them before each release.
+
 To check the plugin and marketplace manifests, the skills, and the agents, run this command in the repository root. The command needs the path, so keep the `.` at the end.
 
 ```sh
