@@ -1,6 +1,12 @@
 {
   "name": "relay",
-  "version": "0.6.5",
+  "version": "0.7.0",
   "description": "Turns a Markdown queue of work items into briefs, implementation plans, and commits, one fresh-context agent per stage.",
+  "author": {
+    "name": "admon84"
+  },
+  "repository": "https://github.com/admon84/relay-harness",
+  "homepage": "https://github.com/admon84/relay-harness#readme",
+  "license": "MIT",
   "types": "./types/index.d.ts"
 }

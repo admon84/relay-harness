@@ -2,6 +2,13 @@
 
 Record each change to a prompt, and why. Start each entry with the date.
 
+## 2026-12-07 (public release)
+
+- The skills `add`, `clean`, `pause`, `run`, and `status` now call `relay-script queue` and `relay-script state` with the Bash tool. Before, they called `python`, which many macOS and Linux computers do not have. Their `allowed-tools` lines permit `relay-script` only.
+- The status panel also tries `python3`, then `python`.
+- Renamed the marketplace from `relay-local` to `relay-harness`. If you installed `relay@relay-local`, remove the marketplace `relay-local`, add it again, and install `relay@relay-harness`. Raised the plugin version to 0.7.0.
+- Covered by unit tests, mod tests, and one headless `/relay:add` on Windows. Not tested on macOS or Linux.
+
 ## 2026-12-07 (status panel)
 
 - Added a status panel for `/relay:run`: a hooks module in `hooks/` that draws a band above the prompt. No skill or agent prompt changed.
