@@ -130,3 +130,7 @@ These parts are not tested on a real item:
 - macOS and Linux
 
 `docs/changelog.md` records what each test covered.
+
+## License
+
+Relay uses the MIT license. See `LICENSE`.
