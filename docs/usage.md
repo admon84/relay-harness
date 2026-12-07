@@ -71,8 +71,8 @@ A panel above the prompt shows the progress of `/relay:run`. The labels are dim,
 ```
 Relay   item 2 of 5
 queue   ■▸···        1 done
-title   Add retry backoff to the fetch client
 stage   ✓✓✓▸···      review (4 of 7)
+title   Add retry backoff to the fetch client
 agent   reviewer · sonnet · 4 min
 ```
 

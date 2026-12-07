@@ -320,8 +320,8 @@ function itemRows(run: RelayRun, item: RelayItem, maxRounds: number): Row[] {
   const failedIndex = isBlocked(item) ? blockedAt(item) : -1
   const marks = item.stages.map((entry, index) => markSegment(stageMark(entry, index === failedIndex)))
   const rows = [
-    labelled('title', { text: item.title }),
     labelled('stage', ...marksAndText(marks, stageText(run, item, maxRounds))),
+    labelled('title', { text: item.title }),
   ]
   if (isBlocked(item)) rows.push(labelled('see', { text: `.relay/items/${item.id}/blocked.md` }))
 

@@ -160,8 +160,8 @@ describe('layout', () => {
     expect(rowsOf(running, status([item('in_progress')], 2), 240_000)).toEqual([
       'Relay   item 1 of 3',
       'queue   \u25b8\u00b7\u00b7          ',
-      'title   Add retry backoff to the fetch client',
       'stage   \u2713\u25b8           review (2 of 2)',
+      'title   Add retry backoff to the fetch client',
       'agent   reviewer \u00b7 4 min',
     ])
   })
@@ -175,14 +175,14 @@ describe('layout', () => {
 
   test('a fix round marks the failure and names the round', () => {
     const idle = apply(started, agent(), { type: 'agentEnded' })!
-    expect(rowsOf(idle, status([fixing]))[3]).toBe(
+    expect(rowsOf(idle, status([fixing]))[2]).toBe(
       'stage   \u2713\u2717\u25b8\u00b7         next: fix round 1 of 2 (3 of 4)',
     )
   })
 
   test('a failed agent blocks at the first skipped stage', () => {
     const blocked = item('blocked', { stages: [stage('impl', 'done'), stage('review', 'skipped')] })
-    expect(rowsOf(running, status([blocked]))[3]).toBe('stage   \u2713\u2717           blocked at review')
+    expect(rowsOf(running, status([blocked]))[2]).toBe('stage   \u2713\u2717           blocked at review')
   })
 
   test('the header says what happens between items, and counts in the queue row', () => {
