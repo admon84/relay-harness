@@ -12,6 +12,7 @@ Record each change to a prompt, and why. Start each entry with the date.
 - After the first real use, the header no longer says `0 of 3 ended`. It reads `3 items to run`, and later gives counts such as `1 done, 2 left`.
 - Replaced the panel layout, which was too busy. It is now a grid of dim labels and bright values: header, `queue`, `title`, `stage`, and `agent`. Stages are one mark each. The block reason, the item id, and the wide layout are gone. Raised the plugin version to 0.6.1.
 - The panel now draws in a monospaced font, because its columns are aligned with spaces and did not line up in Claude Desktop. The mod tests pass, but the font was not seen in Desktop. Raised the plugin version to 0.6.2.
+- The `stage` row now comes before the `title` row, because the title split the two rows of marks and looked disorganized. The order is `queue`, `stage`, `title`, and `agent`. The mod tests pass, but the new order was not seen in a terminal or in Desktop. Raised the plugin version to 0.6.3.
 
 ## 2026-12-07 (UTF-8 streams)
 
