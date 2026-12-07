@@ -14,13 +14,24 @@ To load Relay for one session, start Claude Code with the plugin folder. Claude 
 claude --plugin-dir <path to the Relay repository>
 ```
 
-To install Relay, add this repository as a marketplace, then install the plugin. Claude Code copies an installed plugin to its own cache. After you change Relay, raise `version` in `.claude-plugin/plugin.json`, then update the marketplace and the plugin.
+To install Relay, add this repository as a marketplace, then install the plugin.
 
 ```powershell
 claude plugin marketplace add <path to the Relay repository>
 claude plugin install relay@relay-local
-claude plugin marketplace update relay-local
 ```
+
+Claude Code copies an installed plugin to its own cache, so a change to Relay does not reach the installed copy by itself. To update the installed copy, take these steps:
+
+1. Raise `version` in `.claude-plugin/plugin.json`.
+2. Update the marketplace, then the plugin:
+
+```powershell
+claude plugin marketplace update relay-local
+claude plugin update relay@relay-local
+```
+
+3. Restart Claude Code. The update applies only after a restart.
 
 ## Use
 
