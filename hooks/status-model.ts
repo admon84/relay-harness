@@ -31,8 +31,11 @@ export type RunEvent =
   | { type: 'turnEnded'; reason: 'answer' | 'aborted' | 'refusal' | 'error'; left: number }
   | { type: 'dismissed' }
 
+export type Mark = 'done' | 'current' | 'failed' | 'waiting'
+
 export type Segment = {
   text: string
+  mark?: Mark // set on a circle, so that a surface can draw it in place of the text
   color?: 'success' | 'error' | 'warning'
   isDim?: boolean
   isBold?: boolean
@@ -86,8 +89,6 @@ function newRun(max: number | null, stopAfter: RelayStopAfter | null): RelayRun 
     itemIds: [],
     agent: null,
     pauseSeen: false,
-    total: null,
-    totalNote: null,
   }
 }
 
@@ -128,20 +129,13 @@ export function queueCounts(status: RelayStatus, max: number | null): QueueCount
 }
 
 function readIntoRun(run: RelayRun, status: RelayStatus): RelayRun {
-  const { total } = queueCounts(status, run.max)
-  const hasChanged = run.total !== null && run.total !== total
   // Before the first item, a flag is a leftover that the run clears at its start.
   // The run takes the flag only after an item ended, so a flag that goes away
   // while an item is current was withdrawn.
   const pauseSeen =
     status.items.length > 0 && (status.pause_requested || (run.pauseSeen && !currentItem(status)))
 
-  return {
-    ...run,
-    pauseSeen,
-    total,
-    totalNote: hasChanged ? `queue changed: ${run.total} -> ${total}` : run.totalNote,
-  }
+  return { ...run, pauseSeen }
 }
 
 function endTurn(run: RelayRun, reason: string, left: number): RelayRun | null {
@@ -189,18 +183,16 @@ export function reduce(run: RelayRun | null, event: RunEvent): RelayRun | null {
   }
 }
 
-type Mark = 'done' | 'current' | 'failed' | 'waiting'
-
 // Escapes keep the source ASCII. Both circles are in WGL4, so Windows code fonts have
 // them at one size. A half circle is not, and a fallback font would draw it differently.
 const FILLED = '\u25cf'
 const HOLLOW = '\u25cb'
 
 const MARKS: Record<Mark, Segment> = {
-  done: { text: FILLED, color: 'success' },
-  current: { text: FILLED, color: 'warning' },
-  failed: { text: FILLED, color: 'error' },
-  waiting: { text: HOLLOW, isDim: true },
+  done: { mark: 'done', text: FILLED, color: 'success' },
+  current: { mark: 'current', text: FILLED, color: 'warning' },
+  failed: { mark: 'failed', text: FILLED, color: 'error' },
+  waiting: { mark: 'waiting', text: HOLLOW, isDim: true },
 }
 const SEPARATOR = ' \u00b7 '
 
@@ -233,36 +225,11 @@ const labelled = (label: string, ...value: Segment[]): Row => [
   ...value,
 ]
 
-/** Marks, then their description in a column that the queue and stage rows share. */
-function marksAndText(marks: Row, text: string): Segment[] {
+/** Marks, then their description in a column that the header and stage rows share. */
+function marksAndText(marks: Row, ...text: Segment[]): Segment[] {
+  if (marks.length === 0) return text
   const gap = ' '.repeat(Math.max(2, TEXT_COLUMN - marks.length))
-  return [...marks, { text: gap + text }]
-}
-
-function countList(...counts: [number, string][]): string {
-  return counts
-    .filter(([count]) => count > 0)
-    .map(([count, word]) => `${count} ${word}`)
-    .join(SEPARATOR)
-}
-
-function queueRow(run: RelayRun, counts: QueueCounts): Row {
-  const { done, blocked, stopped, isWorking, left, total } = counts
-  const outcomes: [number, string][] = [
-    [done, 'done'],
-    [blocked, 'blocked'],
-    [stopped, 'stopped'],
-  ]
-  const isRunning = run.phase === 'running'
-  let text: string
-
-  // While an item is current, the header position already says how many items follow.
-  if (isRunning && isWorking) text = countList(...outcomes)
-  else if (isRunning && done + blocked + stopped === 0) text = `${total} to run`
-  else text = countList(...outcomes, [isWorking ? 1 : 0, 'unfinished'], [left, 'left'])
-
-  const note = isRunning ? run.totalNote : null
-  return labelled('queue', ...marksAndText(queueBar(counts), [text, note].filter(Boolean).join(SEPARATOR)))
+  return [...marks, { text: gap }, ...text]
 }
 
 const stageName = (stage: string) => stage.replaceAll('_', ' ')
@@ -312,7 +279,7 @@ function itemRows(run: RelayRun, item: RelayItem, maxRounds: number): Row[] {
   const failedIndex = isBlocked(item) ? blockedAt(item) : -1
   const marks = item.stages.map((entry, index) => MARKS[stageMark(entry, index === failedIndex)])
   const rows = [
-    labelled('stage', ...marksAndText(marks, stageText(run, item, maxRounds))),
+    labelled('stage', ...marksAndText(marks, { text: stageText(run, item, maxRounds) })),
     labelled('title', { text: item.title }),
   ]
   if (isBlocked(item)) rows.push(labelled('see', { text: `.relay/items/${item.id}/blocked.md` }))
@@ -343,12 +310,14 @@ const PHASE_COLORS: Record<RelayRunPhase, Segment['color']> = {
   failed: 'error',
 }
 
-function headerRow(run: RelayRun, status: RelayStatus | null): Row {
-  const title: Segment = { text: 'Relay'.padEnd(LABEL_WIDTH), isBold: true }
-  if (run.phase !== 'running') return [title, { text: run.phase, color: PHASE_COLORS[run.phase] }]
-  if (!status || status.items.length === 0) return [title, { text: 'starting' }]
+/** The state of the queue in a few words. The marks beside it carry the counts. */
+function queueState(run: RelayRun, status: RelayStatus, counts: QueueCounts): Segment[] {
+  if (run.phase !== 'running') {
+    const phase = { text: run.phase, color: PHASE_COLORS[run.phase] }
+    return [phase, { text: `${SEPARATOR}${counts.done} of ${counts.total} done` }]
+  }
+  if (status.items.length === 0) return [{ text: 'starting' }]
 
-  const counts = queueCounts(status, run.max)
   const position = counts.isWorking
     ? `item ${counts.done + counts.blocked + counts.stopped + 1} of ${counts.total}`
     : 'between items'
@@ -356,7 +325,18 @@ function headerRow(run: RelayRun, status: RelayStatus | null): Row {
     ? [{ text: `${SEPARATOR}pauses after this item`, color: 'warning' }]
     : []
 
-  return [title, { text: position }, ...pause]
+  return [{ text: position }, ...pause]
+}
+
+function headerRow(run: RelayRun, status: RelayStatus | null): Row {
+  const title: Segment = { text: 'Relay'.padEnd(LABEL_WIDTH), isBold: true }
+  if (!status) {
+    const phase = run.phase === 'running' ? 'starting' : run.phase
+    return [title, { text: phase, color: PHASE_COLORS[run.phase] }]
+  }
+  const counts = queueCounts(status, run.max)
+
+  return [title, ...marksAndText(queueBar(counts), ...queueState(run, status, counts))]
 }
 
 /** What the person can do or read after the run. */
@@ -374,14 +354,12 @@ function adviceRows(phase: RelayRunPhase, status: RelayStatus): Row[] {
 
 function bodyRows(run: RelayRun, status: RelayStatus, now: number): Row[] {
   const { phase } = run
-  const queue = queueRow(run, queueCounts(status, run.max))
   const item = status.items.at(-1)
   // A finished or paused run has no item left to look at.
   const showsItem = item && phase !== 'finished' && phase !== 'paused'
   const agent = agentRow(run, now)
 
   return [
-    queue,
     ...(showsItem ? itemRows(run, item, status.max_rounds) : []),
     ...(agent ? [agent] : []),
     ...(phase === 'running' ? [] : adviceRows(phase, status)),

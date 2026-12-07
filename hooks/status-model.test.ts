@@ -109,11 +109,6 @@ describe('reducer', () => {
     expect(apply(started, read(status([], 2, { pause_requested: true })))?.pauseSeen).toBe(false)
   })
 
-  test('a changed total leaves a note', () => {
-    const run = apply(started, read(status([], 5)), read(status([], 6)))
-    expect(run?.totalNote).toBe('queue changed: 5 -> 6')
-  })
-
   test('events after the run ended change nothing, and dismiss clears', () => {
     const done = apply(started, agent(), ended('answer'))
     expect(reduce(done, { type: 'agentEnded' })).toBe(done)
@@ -159,8 +154,7 @@ describe('layout', () => {
 
   test('every value starts in the same column', () => {
     expect(rowsOf(running, status([item('in_progress')], 2), 240_000)).toEqual([
-      'Relay   item 1 of 3',
-      'queue   \u25cf\u25cb\u25cb          ',
+      'Relay   \u25cf\u25cb\u25cb          item 1 of 3',
       'stage   \u25cf\u25cf           review (2 of 2)',
       'title   Add retry backoff to the fetch client',
       'agent   reviewer \u00b7 4 min',
@@ -176,27 +170,31 @@ describe('layout', () => {
 
   test('a fix round marks the failure and names the round', () => {
     const idle = apply(started, agent(), { type: 'agentEnded' })!
-    expect(rowsOf(idle, status([fixing]))[2]).toBe(
+    expect(rowsOf(idle, status([fixing]))[1]).toBe(
       'stage   \u25cf\u25cf\u25cf\u25cb         next: fix round 1 of 2 (3 of 4)',
     )
   })
 
   test('each stage mark has the color of its state', () => {
-    const [, , stages] = toView(running, status([fixing]), null, 0).rows
+    const [, stages] = toView(running, status([fixing]), null, 0).rows
     expect(stages?.slice(1, 5).map(mark => mark.color)).toEqual(['success', 'error', 'warning', undefined])
   })
 
   test('a failed agent blocks at the first skipped stage', () => {
     const blocked = item('blocked', { stages: [stage('impl', 'done'), stage('review', 'skipped')] })
-    expect(rowsOf(running, status([blocked]))[2]).toBe('stage   \u25cf\u25cf           blocked at review')
+    expect(rowsOf(running, status([blocked]))[1]).toBe('stage   \u25cf\u25cf           blocked at review')
   })
 
-  test('the header says what happens between items, and counts in the queue row', () => {
+  test('the header says what happens between items, beside the queue marks', () => {
     const fresh = apply(started)!
-    expect(rowsOf(fresh, status([], 3))).toEqual(['Relay   starting', 'queue   \u25cb\u25cb\u25cb          3 to run'])
-    expect(rowsOf(fresh, status([item('done')], 2)).slice(0, 2)).toEqual([
-      'Relay   between items',
-      'queue   \u25cf\u25cb\u25cb          1 done \u00b7 2 left',
-    ])
+    expect(rowsOf(fresh, status([], 3))).toEqual(['Relay   \u25cb\u25cb\u25cb          starting'])
+    expect(rowsOf(fresh, status([item('done')], 2))[0]).toBe('Relay   \u25cf\u25cb\u25cb          between items')
+  })
+
+  test('an ended run says how many items are done', () => {
+    const finished = apply(started, agent(), ended('answer'))!
+    expect(rowsOf(finished, status([item('done'), item('blocked')]))[0]).toBe(
+      'Relay   \u25cf\u25cf           finished \u00b7 1 of 2 done',
+    )
   })
 })

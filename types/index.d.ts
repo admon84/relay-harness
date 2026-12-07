@@ -18,8 +18,6 @@ export type RelayRun = {
   itemIds: readonly string[] // the items of this run, in the order they started
   agent: RelayAgent | null
   pauseSeen: boolean // the PAUSE flag showed during this run
-  total: number | null // the queue total at the last status read
-  totalNote: string | null // set when the total changed
 }
 
 // The output of `relay_state.py status`.

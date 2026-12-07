@@ -5,8 +5,9 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import type { RelayStatus } from '../types'
+import { marksSvg } from './mark-svg'
 import { AGENT_PREFIX, parseItemId, parseRunArgs, reduce, statusArgs, toView } from './status-model'
-import type { RunEvent } from './status-model'
+import type { Row, RunEvent } from './status-model'
 
 const POLL_MS = 5000
 const STATUS_TIMEOUT_MS = 10_000
@@ -166,19 +167,40 @@ export const register: Register = on => {
       await $.clock.now(),
     )
     const { Box, Button, Text } = $.ui.resolve(e)
+    // The terminal has no Svg, and its cells already align the circle characters.
+    const Svg = e.surface === 'terminal' ? null : $.ui.resolve(e).Svg
+
+    const line = (segments: Row) => (
+      <Text wrap="truncate-end">
+        {segments.map(segment => (
+          <Text color={segment.color} dimColor={segment.isDim} bold={segment.isBold}>
+            {segment.text}
+          </Text>
+        ))}
+      </Text>
+    )
+
+    const drawnRow = (row: Row) => {
+      const marks = row.flatMap(segment => segment.mark ?? [])
+      if (!Svg || marks.length === 0) return line(row)
+
+      // The marks of a row are next to each other, so one drawing replaces them all.
+      const start = row.findIndex(segment => segment.mark)
+      return (
+        <Box flexDirection="row" alignItems="center">
+          {line(row.slice(0, start))}
+          <Box width={marks.length}>
+            <Svg source={marksSvg(marks)} alt={marks.join(', ')} />
+          </Box>
+          {line(row.slice(start + marks.length))}
+        </Box>
+      )
+    }
 
     return (
       // The rows align with spaces, which need a monospaced face outside the terminal.
       <Box flexDirection="column" mono>
-        {rows.map(row => (
-          <Text wrap="truncate-end">
-            {row.map(segment => (
-              <Text color={segment.color} dimColor={segment.isDim} bold={segment.isBold}>
-                {segment.text}
-              </Text>
-            ))}
-          </Text>
-        ))}
+        {rows.map(drawnRow)}
         {canDismiss && (
           // Lines the button up with the values, past the label column.
           <Box paddingLeft={8}>
