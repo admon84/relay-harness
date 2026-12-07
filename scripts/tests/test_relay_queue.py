@@ -1,4 +1,6 @@
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -226,6 +228,39 @@ class CleanTests(unittest.TestCase):
     def test_archive_entry_has_a_dated_heading_and_the_blocks(self):
         entry = rq.format_archive_entry(["- [x] a\n", "- [x] b"], TODAY)
         self.assertEqual(entry, "## Cleaned 2026-12-06\n\n- [x] a\n- [x] b\n\n")
+
+
+class StreamEncodingTests(unittest.TestCase):
+    """Windows gives piped streams a code page, so these run the scripts as real processes under one."""
+
+    TITLE = "Map a \u2192 b for Zo\u00eb"
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.queue = Path(self.dir.name) / "QUEUE.md"
+
+    def script(self, name, *args, stdin=""):
+        completed = subprocess.run(
+            [sys.executable, "-B", str(Path(rq.__file__).with_name(name)), *args],
+            input=stdin.encode("utf-8"),
+            capture_output=True,
+            env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr.decode("utf-8", "replace"))
+        return completed.stdout.decode("utf-8")
+
+    def test_add_reads_standard_input_as_utf8(self):
+        self.script("relay_queue.py", "--file", str(self.queue), "add", "-", stdin=self.TITLE)
+        self.assertIn(self.TITLE, self.queue.read_text(encoding="utf-8"))
+
+    def test_both_scripts_print_utf8(self):
+        self.queue.write_text(f"- [ ] {self.TITLE}\n", encoding="utf-8")
+        listed = json.loads(self.script("relay_queue.py", "--file", str(self.queue), "next"))
+        self.assertEqual(listed["title"], self.TITLE)
+        agents = str(Path(self.dir.name) / "agents")
+        dry_run = self.script("relay_state.py", "dry-run", "--queue", str(self.queue), "--agents", agents)
+        self.assertIn(self.TITLE, dry_run)
 
 
 class CommandLineTests(unittest.TestCase):

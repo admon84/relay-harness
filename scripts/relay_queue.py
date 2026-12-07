@@ -332,6 +332,15 @@ def run(args: argparse.Namespace) -> None:
         _clean(args, text)
 
 
+def use_utf8_streams() -> None:
+    """Windows gives a piped stream the system code page, which cannot hold every title.
+
+    Called from the script entry points only, so that importing a module changes no stream.
+    """
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors=stream.errors)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -343,4 +352,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    use_utf8_streams()
     sys.exit(main())

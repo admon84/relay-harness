@@ -2,6 +2,10 @@
 
 Record each change to a prompt, and why. Start each entry with the date.
 
+## 2026-12-07 (UTF-8 streams)
+
+- Fixed a Windows bug in both scripts. A piped stream used the system code page, so a title with a character such as an arrow made the script fail. `add -` also stored non-ASCII input as wrong characters. Both scripts now use UTF-8 for standard input and output.
+
 ## 2026-12-06 (pause)
 
 - Added `/relay:pause` and `relay_state.py pause`. The command writes the flag file `.relay/PAUSE`. After each item ends (done, blocked, or stopped), the run skill runs `pause --clear`. If a pause was requested, the run writes its report with a paused note and stops. The item in progress always finishes first. `/relay:run` continues with the next item.
