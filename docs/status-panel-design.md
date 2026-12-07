@@ -1,5 +1,7 @@
 # Status panel design
 
+This document is the design of version 0.6.0. `docs/usage.md` describes the current panel.
+
 This document designs a live status panel for `/relay:run`. The panel is a mod: a hooks module that ships inside the Relay plugin and draws in the Claude Code interface. Version 0.6.0 implements the design. The section "Results and changes" at the end records where the code differs.
 
 ## Goal
@@ -429,7 +431,7 @@ The code differs from the design in these points:
 - An interactive session can run an agent in the background. A main-loop turn that ends while such an agent runs does not end the run. The run state records `isBackground` for this.
 - The `agent.report` hand-back raises `prompt.submit` with `isMeta`. Such a prompt does not clear the summary.
 - Windows refuses to replace a file that another process reads. `write_text` in `relay_queue.py` now retries, so that a poll cannot fail a script write.
-- The run state also holds `total`, to compare totals. The queue row ends with `queue changed: 5 -> 6` after a change.
+- The run state also holds `total`, to compare totals. The queue row ends with `queue changed: 5 -> 6` after a change. Version 0.6.5 removed `total`, the note, and the queue row.
 - A pause that goes away while an item is current counts as withdrawn.
 - A run that took up no item leaves no summary.
 - The band does not follow the mockups above, because they were too busy in real use. It is a grid of dim labels and bright values, with the same layout at every width. Stages are one mark each, and only the current stage has its name. `docs/usage.md` shows the layout.
