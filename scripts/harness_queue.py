@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Read and update the Dev Harness queue file (QUEUE.md).
+
+Only this script writes the queue. A change touches the marker and the id
+comment of one item and leaves every other byte of the file as it was, so a
+person can keep editing the file by hand between runs.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import tempfile
+import unicodedata
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+
+DEFAULT_QUEUE_FILE = "QUEUE.md"
+NEW_FILE_HEADER = "# Queue\n\n"
+DETAIL_INDENT = " " * 6
+SLUG_WORDS = 5
+SLUG_MAX_CHARS = 40
+
+STATUS_BY_MARK = {" ": "queued", "~": "in_progress", "x": "done", "!": "blocked"}
+MARK_BY_FINISH_STATUS = {"done": "x", "blocked": "!"}
+
+_ITEM_LINE = re.compile(r"- \[([ ~x!])\] ")
+_ID_COMMENT = re.compile(
+    r"\s*<!--\s*id:\s*(?P<id>[A-Za-z0-9][A-Za-z0-9_-]*)\s*(?:;[^>]*?)?-->\s*$"
+)
+_DONE_HEADING = re.compile(r"#{1,6}\s+Done\s*$", re.IGNORECASE)
+_LINE_WITH_ENDING = re.compile(r"[^\n]*\n|[^\n]+")
+
+
+class QueueError(Exception):
+    """A request that the queue cannot satisfy. The message is for the user."""
+
+
+@dataclass(frozen=True)
+class Item:
+    line: int  # 1-based line number of the checkbox line
+    first: int  # 0-based index of the checkbox line in the line list
+    end: int  # 0-based index after the last detail line
+    mark: str
+    title: str
+    id: str | None
+    details: tuple[str, ...]
+
+    @property
+    def status(self) -> str:
+        return STATUS_BY_MARK[self.mark]
+
+    def to_json(self) -> dict:
+        return {
+            "line": self.line,
+            "status": self.status,
+            "id": self.id,
+            "title": self.title,
+            "details": "\n".join(self.details),
+        }
+
+
+def split_lines(text: str) -> list[str]:
+    """Split on newline only, keeping endings, so that joining restores the text."""
+    return _LINE_WITH_ENDING.findall(text)
+
+
+def _strip_eol(line: str) -> tuple[str, str]:
+    body = line.rstrip("\r\n")
+    return body, line[len(body):]
+
+
+def _is_detail(line: str) -> bool:
+    body, _ = _strip_eol(line)
+    return body[:1] in (" ", "\t") and body.strip() != ""
+
+
+def parse_items(lines: list[str]) -> list[Item]:
+    items = []
+    index = 0
+    while index < len(lines):
+        body, _ = _strip_eol(lines[index])
+        match = _ITEM_LINE.match(body)
+        if not match:
+            index += 1
+            continue
+        rest = body[match.end():]
+        id_match = _ID_COMMENT.search(rest)
+        title = rest[: id_match.start()] if id_match else rest
+        end = index + 1
+        while end < len(lines) and _is_detail(lines[end]):
+            end += 1
+        details = tuple(_strip_eol(line)[0].strip() for line in lines[index + 1 : end])
+        items.append(
+            Item(
+                line=index + 1,
+                first=index,
+                end=end,
+                mark=match.group(1),
+                title=title.strip(),
+                id=id_match.group("id") if id_match else None,
+                details=details,
+            )
+        )
+        index = end
+    return items
+
+
+def next_item(items: list[Item], skip: frozenset[str] = frozenset()) -> Item | None:
+    """An in-progress item comes first so that a new run resumes it.
+
+    Items whose id is in `skip` are passed over. A run uses this to leave an
+    item in progress (for example with --stop-after) without picking it again.
+    """
+    for wanted in ("~", " "):
+        for item in items:
+            if item.mark == wanted and item.id not in skip:
+                return item
+    return None
+
+
+def make_slug(title: str) -> str:
+    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
+    words = re.findall(r"[a-z0-9]+", ascii_title.lower())[:SLUG_WORDS]
+    return "-".join(words)[:SLUG_MAX_CHARS].strip("-") or "item"
+
+
+def make_item_id(title: str, today: date, taken: set[str]) -> str:
+    base = f"{today.isoformat()}-{make_slug(title)}"
+    candidate, count = base, 1
+    while candidate in taken:
+        count += 1
+        candidate = f"{base}-{count}"
+    return candidate
+
+
+def _id_comment(item_id: str, blocked: bool) -> str:
+    note = "; see blocked.md" if blocked else ""
+    return f"  <!-- id: {item_id}{note} -->"
+
+
+def _rewrite_item_line(line: str, mark: str, item_id: str, blocked: bool) -> str:
+    body, eol = _strip_eol(line)
+    rest = body[len("- [x] ") :]
+    id_match = _ID_COMMENT.search(rest)
+    title = rest[: id_match.start()] if id_match else rest.rstrip()
+    return f"- [{mark}] {title}{_id_comment(item_id, blocked)}{eol}"
+
+
+def _find_by_line(items: list[Item], line: int) -> Item:
+    for item in items:
+        if item.line == line:
+            return item
+    raise QueueError(f"line {line} is not the start of a queue item")
+
+
+def start_item(text: str, line: int, today: date) -> tuple[str, Item]:
+    lines = split_lines(text)
+    items = parse_items(lines)
+    item = _find_by_line(items, line)
+    if item.mark == "~":
+        return text, item
+    if item.mark != " ":
+        raise QueueError(f"line {line} is {item.status}, so it cannot start")
+    taken = {other.id for other in items if other.id}
+    item_id = item.id or make_item_id(item.title, today, taken)
+    lines[item.first] = _rewrite_item_line(lines[item.first], "~", item_id, blocked=False)
+    new_text = "".join(lines)
+    return new_text, _find_by_line(parse_items(split_lines(new_text)), line)
+
+
+def finish_item(text: str, item_id: str, status: str) -> str:
+    lines = split_lines(text)
+    matches = [item for item in parse_items(lines) if item.id == item_id]
+    if not matches:
+        raise QueueError(f"no item has the id {item_id}")
+    item = matches[0]
+    if item.mark != "~":
+        raise QueueError(f"item {item_id} is {item.status}, so it cannot finish")
+    lines[item.first] = _rewrite_item_line(
+        lines[item.first], MARK_BY_FINISH_STATUS[status], item_id, blocked=status == "blocked"
+    )
+    return "".join(lines)
+
+
+def _detect_eol(text: str) -> str:
+    return "\r\n" if "\r\n" in text else "\n"
+
+
+def _insertion_index(lines: list[str], items: list[Item]) -> int:
+    """Put a new item after the last item that is above the Done section."""
+    done_index = next(
+        (i for i, line in enumerate(lines) if _DONE_HEADING.match(_strip_eol(line)[0])),
+        len(lines),
+    )
+    above_done = [item for item in items if item.end <= done_index]
+    return above_done[-1].end if above_done else done_index
+
+
+def add_item(text: str, body: str) -> str:
+    parts = [part.strip() for part in body.strip().splitlines()]
+    if not parts:
+        raise QueueError("the item text is empty")
+    title, *detail_lines = parts
+    if not text.strip():
+        text = NEW_FILE_HEADER
+    eol = _detect_eol(text)
+    lines = split_lines(text)
+    index = _insertion_index(lines, parse_items(lines))
+
+    new_lines = [f"- [ ] {title}{eol}"]
+    new_lines += [f"{DETAIL_INDENT}{detail}{eol}" for detail in detail_lines if detail]
+    if index < len(lines) and _strip_eol(lines[index])[0].startswith("#") and index > 0:
+        new_lines.append(eol)  # keep a blank line before the Done heading
+    if index > 0 and not _strip_eol(lines[index - 1])[1]:
+        lines[index - 1] += eol  # the file did not end with a newline
+    return "".join(lines[:index] + new_lines + lines[index:])
+
+
+def read_queue(path: Path) -> str:
+    if not path.exists():
+        return ""
+    return path.read_bytes().decode("utf-8")
+
+
+def write_text(path: Path, text: str) -> None:
+    """Replace the file in one step so a crash cannot leave a half-written queue."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temp_name = tempfile.mkstemp(dir=path.parent, prefix=".queue-", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as temp_file:
+            temp_file.write(text.encode("utf-8"))
+        os.replace(temp_name, path)
+    except BaseException:
+        os.unlink(temp_name)
+        raise
+
+
+def _print_json(value: object) -> None:
+    print(json.dumps(value, indent=2, ensure_ascii=False))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--file", type=Path, default=Path(DEFAULT_QUEUE_FILE), help="queue file path")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("list", help="print all items as JSON")
+    next_command = commands.add_parser("next", help="print the item to work on next, or null")
+    next_command.add_argument("--skip", default="", help="comma-separated item ids to pass over")
+    start = commands.add_parser("start", help="give an item an id and mark it in progress")
+    start.add_argument("line", type=int, help="line number from list or next")
+    finish = commands.add_parser("finish", help="mark an in-progress item done or blocked")
+    finish.add_argument("id")
+    finish.add_argument("--status", choices=sorted(MARK_BY_FINISH_STATUS), required=True)
+    add = commands.add_parser("add", help="append a queued item")
+    add.add_argument(
+        "text",
+        help="first line is the title, other lines are details; use - to read standard input",
+    )
+    return parser
+
+
+def run(args: argparse.Namespace) -> None:
+    text = read_queue(args.file)
+    if args.command == "list":
+        _print_json([item.to_json() for item in parse_items(split_lines(text))])
+    elif args.command == "next":
+        skip = frozenset(part for part in args.skip.split(",") if part)
+        item = next_item(parse_items(split_lines(text)), skip)
+        _print_json(item.to_json() if item else None)
+    elif args.command == "start":
+        new_text, item = start_item(text, args.line, date.today())
+        if new_text != text:
+            write_text(args.file, new_text)
+        _print_json(item.to_json())
+    elif args.command == "finish":
+        write_text(args.file, finish_item(text, args.id, args.status))
+    elif args.command == "add":
+        body = sys.stdin.read() if args.text == "-" else args.text
+        write_text(args.file, add_item(text, body))
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        run(args)
+    except QueueError as error:
+        print(f"queue.py: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
