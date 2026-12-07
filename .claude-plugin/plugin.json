@@ -1,6 +1,6 @@
 {
   "name": "relay",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Turns a Markdown queue of work items into briefs, implementation plans, and commits, one fresh-context agent per stage.",
   "types": "./types/index.d.ts"
 }
