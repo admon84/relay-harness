@@ -53,8 +53,9 @@ Keep a list of the ids that you handled in this run. Repeat the steps below unti
 1. Run `QUEUE next --skip <handled ids>`. It prints the item as JSON. An item that is already in progress comes first, so a stopped run resumes it.
 2. If the item status is `queued`, run `QUEUE start <line>`. Use the `id` that it returns.
 3. Add the id to your list of handled ids.
-4. If `<folder>/00-request.md` does not exist, write it. The content is `# <title>`, a blank line, then the details.
-5. Run the stage loop below until it ends the item.
+4. If the item status was `queued` and `<folder>` already exists, the user retried a blocked item. Run `STATE retry <folder>`.
+5. Write `<folder>/00-request.md`, and replace it if it exists, so that it holds the current item text. The content is `# <title>`, a blank line, then the details.
+6. Run the stage loop below until it ends the item.
 
 ### Stage loop
 

@@ -4,12 +4,22 @@ Relay is a Claude Code plugin. It turns a Markdown queue of work items into a br
 
 The design is in `C:/repos/docs/dev-harness-plan.md`. This repository holds version 1 of that plan (the plan still uses the old working name, Dev Harness).
 
-## Install for development
+## Install
 
-From the target repository, start Claude Code with the plugin folder:
+There are two ways to use Relay. Both give the same commands.
+
+To load Relay for one session, start Claude Code with the plugin folder. Claude Code reads the folder again at each start, so edits apply at the next start.
 
 ```powershell
 claude --plugin-dir <path to the Relay repository>
+```
+
+To install Relay, add this repository as a marketplace, then install the plugin. Claude Code copies an installed plugin to its own cache. After you change Relay, raise `version` in `.claude-plugin/plugin.json`, then update the marketplace and the plugin.
+
+```powershell
+claude plugin marketplace add <path to the Relay repository>
+claude plugin install relay@relay-local
+claude plugin marketplace update relay-local
 ```
 
 ## Use
@@ -21,6 +31,11 @@ claude --plugin-dir <path to the Relay repository>
 The run creates the branch `relay/run-<date>-<n>` and makes one commit for each finished item. It never pushes. Artifacts for each item are in `.relay/items/<id>/`. The run report is `.relay/runs/<run id>/RUN-REPORT.md`.
 
 Each item goes through brief, plan, implementation, review, and a manual test guide. A failed review sends the item back to the implementer, two fix rounds at most. After that the item is blocked.
+
+## More
+
+- `docs/usage.md` explains the queue, the commands, and what to do after a run.
+- `examples/QUEUE.md` is an example queue file.
 
 ## Test
 

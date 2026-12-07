@@ -31,6 +31,7 @@ AGENT_BY_STAGE = {
 }
 REVIEW_RESULTS = ("pass", "fail")
 BLOCKED_NOTE_MAX_LINES = 12
+RETRY_SEPARATOR = "\n\n---\n\n"
 
 
 class StateError(Exception):
@@ -122,6 +123,31 @@ def record_review(state: ItemState, result: str) -> ItemState:
 def record_fix(state: ItemState) -> ItemState:
     _require_stage(state, "fix")
     return replace(state, fix_rounds=state.fix_rounds + 1)
+
+
+def reset_for_retry(state: ItemState) -> ItemState:
+    """Restart a blocked item at the implementation stage.
+
+    Blocking stashes the code changes of the item, so the code must be built
+    again. The brief and the plan stay, because the user's answer is read by
+    every stage agent through the decision policy. A failed review count must
+    reset, or an item that used up its fix rounds could never run again.
+    """
+    kept = tuple(stage for stage in state.completed if stage in ("brief", "plan"))
+    return ItemState(completed=kept)
+
+
+def archive_blocked_note(folder: Path) -> None:
+    """Move blocked.md to blocked.previous.md, so stage agents read the question and the answer."""
+    blocked = folder / "blocked.md"
+    if not blocked.exists():
+        return
+    previous = folder / "blocked.previous.md"
+    note = blocked.read_text(encoding="utf-8")
+    if previous.exists():
+        note = previous.read_text(encoding="utf-8") + RETRY_SEPARATOR + note
+    rq.write_text(previous, note)
+    blocked.unlink()
 
 
 def remaining_stages(state: ItemState) -> list[str]:
@@ -274,6 +300,8 @@ def build_parser() -> argparse.ArgumentParser:
     commit = commands.add_parser("commit", help="record the commit hash of the item")
     add_folder(commit)
     commit.add_argument("hash")
+    retry = commands.add_parser("retry", help="restart a blocked item that the user answered")
+    add_folder(retry)
     show = commands.add_parser("show", help="print the state as JSON")
     add_folder(show)
 
@@ -325,6 +353,9 @@ def run_item_command(args: argparse.Namespace) -> None:
         state = record_review(state, args.result)
     elif args.command == "fix":
         state = record_fix(state)
+    elif args.command == "retry":
+        archive_blocked_note(args.folder)
+        state = reset_for_retry(state)
     elif args.command == "commit":
         state = replace(state, commit=args.hash)
     write_state(args.folder, state)

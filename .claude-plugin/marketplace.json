@@ -1,0 +1,14 @@
+{
+  "name": "relay-local",
+  "description": "Local marketplace for the Relay plugin.",
+  "owner": {
+    "name": "Relay"
+  },
+  "plugins": [
+    {
+      "name": "relay",
+      "source": "./",
+      "description": "Turns a Markdown queue of work items into briefs, implementation plans, and commits, one fresh-context agent per stage."
+    }
+  ]
+}

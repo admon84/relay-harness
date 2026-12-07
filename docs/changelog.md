@@ -2,6 +2,16 @@
 
 Record each change to a prompt, and why. Start each entry with the date.
 
+## 2026-12-06 (retry, usage guide)
+
+- Fixed the retry of a blocked item. An item that used up its fix rounds stayed blocked forever, because its state still held the failed reviews. The user answer in `blocked.md` also never reached the agents. Now `relay_state.py retry` moves `blocked.md` to `blocked.previous.md`, resets the review count, and restarts the item at the implementation stage. The `decision-policy` skill tells every agent to read `blocked.previous.md`. The run skill now rewrites `00-request.md` each time it picks an item, so that edits to the item text count.
+- Added `docs/usage.md` and `examples/QUEUE.md`. Raised the plugin version to 0.2.0, so that an installed copy updates.
+- The retry path is covered by unit tests only. It has not run on a real item.
+
+## 2026-12-06 (marketplace)
+
+- Added `.claude-plugin/marketplace.json` (marketplace `relay-local`, plugin `relay`, source `./`), so that `claude plugin install relay@relay-local` works next to `--plugin-dir`. The file passes `claude plugin validate`. The install itself is not tested, because it changes the user plugin configuration.
+
 ## 2026-12-06 (rename)
 
 - Renamed the project from Dev Harness to Relay. The plugin is `relay` (`/relay:run`, `/relay:add`, `/relay:status`). The scripts are `relay_queue.py` and `relay_state.py`. The item folder in a target repository is `.relay/`, the run branch is `relay/run-<date>-<n>`, and commit messages start with `relay:`. Entries below this one keep the facts of their time, with the new names. The fixture repository `C:\Repos\dev-harness-testrepo` still holds the old `.harness/` folder and `harness/run-*` branches.

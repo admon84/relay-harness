@@ -85,6 +85,44 @@ class TransitionGuardTests(unittest.TestCase):
         self.assertEqual(hs.ItemState().completed, ())
 
 
+class RetryTests(unittest.TestCase):
+    def exhausted_state(self):
+        state = AFTER_IMPL
+        for _ in range(hs.MAX_FIX_ROUNDS):
+            state = hs.record_fix(hs.record_review(state, "fail"))
+        return hs.record_review(state, "fail")
+
+    def test_item_that_used_up_its_fix_rounds_can_run_again(self):
+        self.assertEqual(stage_of(self.exhausted_state()), "blocked")
+        self.assertEqual(stage_of(hs.reset_for_retry(self.exhausted_state())), "impl")
+
+    def test_retry_keeps_brief_and_plan_and_drops_later_work(self):
+        state = hs.ItemState(("brief", "plan", "impl", "test_guide"), ("pass",), 0, "abc")
+        self.assertEqual(hs.reset_for_retry(state), hs.ItemState(("brief", "plan")))
+
+    def test_item_blocked_at_the_brief_restarts_at_the_brief(self):
+        self.assertEqual(stage_of(hs.reset_for_retry(hs.ItemState())), "brief")
+
+    def test_archive_moves_blocked_note_and_appends_to_an_older_one(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            (folder / "blocked.md").write_text("first", encoding="utf-8")
+            hs.archive_blocked_note(folder)
+            self.assertFalse((folder / "blocked.md").exists())
+            self.assertEqual((folder / "blocked.previous.md").read_text(encoding="utf-8"), "first")
+            (folder / "blocked.md").write_text("second", encoding="utf-8")
+            hs.archive_blocked_note(folder)
+            self.assertEqual(
+                (folder / "blocked.previous.md").read_text(encoding="utf-8"),
+                "first" + hs.RETRY_SEPARATOR + "second",
+            )
+
+    def test_archive_without_a_blocked_note_does_nothing(self):
+        with tempfile.TemporaryDirectory() as name:
+            hs.archive_blocked_note(Path(name))
+            self.assertEqual(list(Path(name).iterdir()), [])
+
+
 class RemainingStagesTests(unittest.TestCase):
     def test_fresh_item_has_every_stage(self):
         self.assertEqual(hs.remaining_stages(hs.ItemState()), list(hs.STAGES))
