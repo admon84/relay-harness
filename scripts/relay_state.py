@@ -2,8 +2,9 @@
 """Track the stage of each Relay item and build the dry run and the run report.
 
 The orchestrator asks `next` which stage comes next and reports each result back
-with `done`, `review`, `fix`, and `commit`. The stage order, the review loop, and
-the fix limit live here, so they are tested code and not model judgment.
+with `done`, the loop commands (`review` and `fix`, `quality` and `refactor`), and
+`commit`. The stage order, the review loops, and the round limit live here, so
+they are tested code and not model judgment.
 """
 from __future__ import annotations
 
@@ -20,16 +21,23 @@ STATE_FILE = "state.json"
 ITEMS_DIR = Path(".relay") / "items"
 MAX_FIX_ROUNDS = 2
 PRE_REVIEW_STAGES = ("brief", "plan", "impl")
-STAGES = ("brief", "plan", "impl", "review", "test_guide")
+POST_REVIEW_STAGES = ("test_guide", "retro")
+STAGES = PRE_REVIEW_STAGES + ("review", "quality") + POST_REVIEW_STAGES
+DONE_STAGES = PRE_REVIEW_STAGES + POST_REVIEW_STAGES
 STOP_AFTER_CHOICES = PRE_REVIEW_STAGES
 AGENT_BY_STAGE = {
     "brief": "brief-writer",
     "plan": "plan-writer",
     "impl": "implementer",
     "review": "reviewer",
+    "quality": "quality-reviewer",
     "test_guide": "test-guide-writer",
+    "retro": "retro-writer",
 }
-REVIEW_RESULTS = ("pass", "fail")
+QUALITY_FILE = "05-quality.md"
+MANUAL_TEST_FILE = "06-manual-test.md"
+RETRO_FILE = "07-retro.md"
+PROPOSALS_HEADING = "Prompt proposals"
 BLOCKED_NOTE_MAX_LINES = 12
 RETRY_SEPARATOR = "\n\n---\n\n"
 
@@ -39,17 +47,66 @@ class StateError(Exception):
 
 
 @dataclass(frozen=True)
+class LoopSpec:
+    """A review stage that sends failed work back to the implementer for another round.
+
+    `debt_results` are failing results that the item may keep when the rounds run
+    out: the code still works, so it is committed and the open findings are
+    reported as debt. Any other failing result blocks the item.
+    """
+
+    stage: str
+    fix_stage: str
+    results: tuple[str, ...]
+    debt_results: frozenset[str] = frozenset()
+
+
+REVIEW_LOOP = LoopSpec("review", "fix", ("pass", "fail"))
+# "regressed" means the proof command fails. Broken code is never committed as debt.
+QUALITY_LOOP = LoopSpec("quality", "refactor", ("pass", "fail", "regressed"), frozenset({"fail"}))
+LOOPS = (REVIEW_LOOP, QUALITY_LOOP)
+LOOP_BY_STAGE = {spec.stage: spec for spec in LOOPS}
+LOOP_BY_FIX_STAGE = {spec.fix_stage: spec for spec in LOOPS}
+
+
+@dataclass(frozen=True)
+class LoopState:
+    results: tuple[str, ...] = ()
+    rounds: int = 0
+
+    @property
+    def last(self) -> str | None:
+        return self.results[-1] if self.results else None
+
+
+@dataclass(frozen=True)
 class ItemState:
     completed: tuple[str, ...] = ()
-    reviews: tuple[str, ...] = ()
-    fix_rounds: int = 0
+    review: LoopState = LoopState()
+    quality: LoopState = LoopState()
     commit: str | None = None
 
+    # Each loop is stored in the field named after its stage, so LOOPS and the
+    # fields of this class must change together.
+    def loop(self, spec: LoopSpec) -> LoopState:
+        return getattr(self, spec.stage)
+
+    def with_loop(self, spec: LoopSpec, loop: LoopState) -> "ItemState":
+        return replace(self, **{spec.stage: loop})
+
+    @property
+    def quality_debt(self) -> bool:
+        return has_debt(self.quality, QUALITY_LOOP)
+
     def to_json(self) -> dict:
+        # The review keys predate the quality loop. They keep their names, so
+        # that an older state.json loads without a migration.
         return {
             "completed": list(self.completed),
-            "reviews": list(self.reviews),
-            "fix_rounds": self.fix_rounds,
+            "reviews": list(self.review.results),
+            "fix_rounds": self.review.rounds,
+            "quality_reviews": list(self.quality.results),
+            "refactor_rounds": self.quality.rounds,
             "commit": self.commit,
         }
 
@@ -57,8 +114,8 @@ class ItemState:
     def from_json(cls, data: dict) -> "ItemState":
         return cls(
             completed=tuple(data.get("completed", ())),
-            reviews=tuple(data.get("reviews", ())),
-            fix_rounds=int(data.get("fix_rounds", 0)),
+            review=LoopState(tuple(data.get("reviews", ())), int(data.get("fix_rounds", 0))),
+            quality=LoopState(tuple(data.get("quality_reviews", ())), int(data.get("refactor_rounds", 0))),
             commit=data.get("commit"),
         )
 
@@ -78,26 +135,37 @@ def next_step(state: ItemState, stop_after: str | None = None) -> Step:
             return Step(stage)
         if stage == stop_after:
             return Step("stop", f"stopped after {stage}")
-    review_step = _review_step(state)
-    if review_step:
-        return review_step
-    if "test_guide" not in state.completed:
-        return Step("test_guide")
+    for spec in LOOPS:
+        loop_step = _loop_step(state.loop(spec), spec)
+        if loop_step:
+            return loop_step
+    for stage in POST_REVIEW_STAGES:
+        if stage not in state.completed:
+            return Step(stage)
     return Step("finish")
 
 
-def _review_step(state: ItemState) -> Step | None:
-    """The review loop: review, then fix and review again, up to MAX_FIX_ROUNDS fixes."""
-    rounds = len(state.reviews)
-    if rounds == 0:
-        return Step("review")
-    if state.reviews[-1] == "pass":
+def _loop_step(loop: LoopState, spec: LoopSpec) -> Step | None:
+    """Review, then fix and review again, up to MAX_FIX_ROUNDS fixes. None means the loop is over."""
+    if not loop.results:
+        return Step(spec.stage)
+    if loop.last == "pass":
         return None
-    if state.fix_rounds == rounds:
-        return Step("review")
-    if state.fix_rounds < MAX_FIX_ROUNDS:
-        return Step("fix")
-    return Step("blocked", f"the review still fails after {MAX_FIX_ROUNDS} fix rounds")
+    if loop.rounds == len(loop.results):
+        return Step(spec.stage)
+    if loop.rounds < MAX_FIX_ROUNDS:
+        return Step(spec.fix_stage)
+    if loop.last in spec.debt_results:
+        return None
+    return Step(
+        "blocked",
+        f"the {spec.stage} still fails after {MAX_FIX_ROUNDS} {spec.fix_stage} rounds (last result: {loop.last})",
+    )
+
+
+def has_debt(loop: LoopState, spec: LoopSpec) -> bool:
+    """The loop is over, but its last review did not pass."""
+    return bool(loop.results) and loop.last != "pass" and _loop_step(loop, spec) is None
 
 
 def _require_stage(state: ItemState, expected: str) -> None:
@@ -107,22 +175,24 @@ def _require_stage(state: ItemState, expected: str) -> None:
 
 
 def mark_done(state: ItemState, stage: str) -> ItemState:
-    if stage not in ("brief", "plan", "impl", "test_guide"):
+    if stage not in DONE_STAGES:
         raise StateError(f"{stage} is not a stage that you mark done")
     _require_stage(state, stage)
     return replace(state, completed=state.completed + (stage,))
 
 
-def record_review(state: ItemState, result: str) -> ItemState:
-    if result not in REVIEW_RESULTS:
-        raise StateError(f"a review result is one of {', '.join(REVIEW_RESULTS)}")
-    _require_stage(state, "review")
-    return replace(state, reviews=state.reviews + (result,))
+def record_loop_result(state: ItemState, spec: LoopSpec, result: str) -> ItemState:
+    if result not in spec.results:
+        raise StateError(f"a {spec.stage} result is one of {', '.join(spec.results)}")
+    _require_stage(state, spec.stage)
+    loop = state.loop(spec)
+    return state.with_loop(spec, replace(loop, results=loop.results + (result,)))
 
 
-def record_fix(state: ItemState) -> ItemState:
-    _require_stage(state, "fix")
-    return replace(state, fix_rounds=state.fix_rounds + 1)
+def record_loop_round(state: ItemState, spec: LoopSpec) -> ItemState:
+    _require_stage(state, spec.fix_stage)
+    loop = state.loop(spec)
+    return state.with_loop(spec, replace(loop, rounds=loop.rounds + 1))
 
 
 def reset_for_retry(state: ItemState) -> ItemState:
@@ -130,8 +200,8 @@ def reset_for_retry(state: ItemState) -> ItemState:
 
     Blocking stashes the code changes of the item, so the code must be built
     again. The brief and the plan stay, because the user's answer is read by
-    every stage agent through the decision policy. A failed review count must
-    reset, or an item that used up its fix rounds could never run again.
+    every stage agent through the decision policy. Both review loops must
+    reset, or an item that used up its rounds could never run again.
     """
     kept = tuple(stage for stage in state.completed if stage in ("brief", "plan"))
     return ItemState(completed=kept)
@@ -153,10 +223,8 @@ def archive_blocked_note(folder: Path) -> None:
 def remaining_stages(state: ItemState) -> list[str]:
     """Stages still to run, for a dry run. A failed review adds fix rounds at run time."""
     remaining = [stage for stage in PRE_REVIEW_STAGES if stage not in state.completed]
-    if not state.reviews or state.reviews[-1] != "pass":
-        remaining.append("review")
-    if "test_guide" not in state.completed:
-        remaining.append("test_guide")
+    remaining += [spec.stage for spec in LOOPS if _loop_step(state.loop(spec), spec) is not None]
+    remaining += [stage for stage in POST_REVIEW_STAGES if stage not in state.completed]
     return remaining
 
 
@@ -199,7 +267,11 @@ def render_dry_run(entries: list[tuple[rq.Item, ItemState]], settings: dict[str,
             model, effort = settings.get(agent, ("unknown", "unknown"))
             lines.append(f"  {stage:<11} {agent:<18} {model}/{effort}")
     lines.append("")
-    lines.append(f"A failed review adds up to {MAX_FIX_ROUNDS} fix rounds (implementer, then reviewer).")
+    for spec in LOOPS:
+        lines.append(
+            f"A failed {spec.stage} adds up to {MAX_FIX_ROUNDS} {spec.fix_stage} rounds"
+            f" (implementer, then {AGENT_BY_STAGE[spec.stage]})."
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -208,12 +280,16 @@ class ReportRow:
     id: str
     title: str
     outcome: str  # done, blocked, or stopped
-    commit: str | None
-    reviews: int
-    fix_rounds: int
-    decisions: int
-    has_manual_test: bool
+    commit: str | None = None
+    reviews: int = 0
+    fix_rounds: int = 0
+    quality_reviews: int = 0
+    refactor_rounds: int = 0
+    quality_debt: bool = False
+    decisions: int = 0
+    has_manual_test: bool = False
     blocked_note: list[str] = field(default_factory=list)
+    proposals: list[str] = field(default_factory=list)
 
 
 def _count_decisions(folder: Path) -> int:
@@ -231,6 +307,19 @@ def _read_blocked_note(folder: Path) -> list[str]:
     return lines[:BLOCKED_NOTE_MAX_LINES]
 
 
+def read_list_section(path: Path, heading: str) -> list[str]:
+    """Return the `- ` items under the `## <heading>` line of a Markdown file, up to the next heading."""
+    if not path.exists():
+        return []
+    items, inside = [], False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            inside = line[3:].strip() == heading
+        elif inside and line.startswith("- "):
+            items.append(line[2:].strip())
+    return items
+
+
 def collect_report_row(item: rq.Item, items_dir: Path) -> ReportRow:
     folder = items_dir / (item.id or "")
     state = read_state(folder)
@@ -240,24 +329,37 @@ def collect_report_row(item: rq.Item, items_dir: Path) -> ReportRow:
         title=item.title,
         outcome=outcome,
         commit=state.commit,
-        reviews=len(state.reviews),
-        fix_rounds=state.fix_rounds,
+        reviews=len(state.review.results),
+        fix_rounds=state.review.rounds,
+        quality_reviews=len(state.quality.results),
+        refactor_rounds=state.quality.rounds,
+        quality_debt=outcome == "done" and state.quality_debt,
         decisions=_count_decisions(folder),
-        has_manual_test=(folder / "05-manual-test.md").exists(),
+        has_manual_test=(folder / MANUAL_TEST_FILE).exists(),
         blocked_note=_read_blocked_note(folder) if outcome == "blocked" else [],
+        proposals=read_list_section(folder / RETRO_FILE, PROPOSALS_HEADING),
     )
 
 
 def render_report(run_id: str, branch: str, rows: list[ReportRow]) -> str:
     lines = [f"# Run report: {run_id}", "", f"Branch: `{branch}`. Nothing was pushed.", ""]
     lines += ["## Items", ""]
-    lines += ["| Item | Outcome | Commit | Reviews | Fix rounds | Decisions | Manual test |", "|---|---|---|---|---|---|---|"]
+    lines += [
+        "| Item | Outcome | Commit | Reviews | Fix rounds | Quality reviews | Refactor rounds | Decisions | Manual test |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
     for row in rows:
-        manual = f"`.relay/items/{row.id}/05-manual-test.md`" if row.has_manual_test else "-"
+        manual = f"`.relay/items/{row.id}/{MANUAL_TEST_FILE}`" if row.has_manual_test else "-"
         commit = f"`{row.commit}`" if row.commit else "-"
         lines.append(
-            f"| {row.id}: {row.title} | {row.outcome} | {commit} | {row.reviews} | {row.fix_rounds} | {row.decisions} | {manual} |"
+            f"| {row.id}: {row.title} | {row.outcome} | {commit} | {row.reviews} | {row.fix_rounds}"
+            f" | {row.quality_reviews} | {row.refactor_rounds} | {row.decisions} | {manual} |"
         )
+    debt = [row for row in rows if row.quality_debt]
+    if debt:
+        lines += ["", "## Quality debt", ""]
+        lines += ["These items are committed with open quality findings. The last round of each file lists them.", ""]
+        lines += [f"- {row.id}: `.relay/items/{row.id}/{QUALITY_FILE}`" for row in debt]
     for row in rows:
         if row.outcome == "blocked":
             lines += ["", f"## Blocked: {row.id}", ""]
@@ -267,6 +369,12 @@ def render_report(run_id: str, branch: str, rows: list[ReportRow]) -> str:
     if stopped:
         lines += ["", "## Stopped early", ""]
         lines += [f"- {row.id}: run `/relay:run` again to continue." for row in stopped]
+    with_proposals = [row for row in rows if row.proposals]
+    if with_proposals:
+        lines += ["", "## Process proposals", ""]
+        lines.append("The retro proposed these changes to the Relay prompts. Relay did not apply them.")
+        for row in with_proposals:
+            lines += ["", f"### {row.id}", ""] + [f"- {proposal}" for proposal in row.proposals]
     return "\n".join(lines) + "\n"
 
 
@@ -289,14 +397,15 @@ def build_parser() -> argparse.ArgumentParser:
     next_command = commands.add_parser("next", help="print the next stage as JSON")
     add_folder(next_command)
     next_command.add_argument("--stop-after", choices=STOP_AFTER_CHOICES)
-    done = commands.add_parser("done", help="mark brief, plan, impl, or test_guide done")
+    done = commands.add_parser("done", help=f"mark {', '.join(DONE_STAGES)} done")
     add_folder(done)
-    done.add_argument("stage", choices=("brief", "plan", "impl", "test_guide"))
-    review = commands.add_parser("review", help="record a review result")
-    add_folder(review)
-    review.add_argument("result", choices=REVIEW_RESULTS)
-    fix = commands.add_parser("fix", help="record a finished fix round")
-    add_folder(fix)
+    done.add_argument("stage", choices=DONE_STAGES)
+    for spec in LOOPS:
+        result = commands.add_parser(spec.stage, help=f"record a {spec.stage} result")
+        add_folder(result)
+        result.add_argument("result", choices=spec.results)
+        fix_round = commands.add_parser(spec.fix_stage, help=f"record a finished {spec.fix_stage} round")
+        add_folder(fix_round)
     commit = commands.add_parser("commit", help="record the commit hash of the item")
     add_folder(commit)
     commit.add_argument("hash")
@@ -349,10 +458,10 @@ def run_item_command(args: argparse.Namespace) -> None:
         return
     if args.command == "done":
         state = mark_done(state, args.stage)
-    elif args.command == "review":
-        state = record_review(state, args.result)
-    elif args.command == "fix":
-        state = record_fix(state)
+    elif args.command in LOOP_BY_STAGE:
+        state = record_loop_result(state, LOOP_BY_STAGE[args.command], args.result)
+    elif args.command in LOOP_BY_FIX_STAGE:
+        state = record_loop_round(state, LOOP_BY_FIX_STAGE[args.command])
     elif args.command == "retry":
         archive_blocked_note(args.folder)
         state = reset_for_retry(state)

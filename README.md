@@ -30,7 +30,7 @@ claude plugin marketplace update relay-local
 
 The run creates the branch `relay/run-<date>-<n>` and makes one commit for each finished item. It never pushes. Artifacts for each item are in `.relay/items/<id>/`. The run report is `.relay/runs/<run id>/RUN-REPORT.md`.
 
-Each item goes through brief, plan, implementation, review, and a manual test guide. A failed review sends the item back to the implementer, two fix rounds at most. After that the item is blocked.
+Each item goes through brief, plan, implementation, review, quality review, a manual test guide, and a retro. A failed review sends the item back to the implementer, two fix rounds at most. After that the item is blocked. A failed quality review sends the item back for a refactor, two rounds at most. After that the item is committed, and the open findings are reported as quality debt. The retro adds lessons to `.relay/lessons.md`, which later stages read, and proposes Relay prompt changes in the run report.
 
 ## More
 
@@ -45,10 +45,10 @@ python -m unittest discover -s scripts/tests
 
 ## Layout
 
-- `skills/` holds the `add`, `run`, `status`, `clean`, and `decision-policy` skills.
+- `skills/` holds the `add`, `run`, `status`, `clean`, `decision-policy`, and `quality-rubric` skills. The quality rubric is the one definition of the code quality bar. The plan writer, the implementer, and the quality reviewer preload it.
 - `agents/` holds the stage agents.
 - `scripts/relay_queue.py` is the only code that writes `QUEUE.md`.
-- `scripts/relay_state.py` holds the stage order, the review loop, the dry run, and the run report. It is the only code that writes `state.json`.
+- `scripts/relay_state.py` holds the stage order, the review and quality loops, the dry run, and the run report. It is the only code that writes `state.json`.
 - `templates/` holds the section skeletons for the artifacts.
 - `docs/changelog.md` records each change to a prompt, and why.
 

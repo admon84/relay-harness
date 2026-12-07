@@ -1,6 +1,6 @@
 ---
 name: run
-description: Process the Relay queue. Each queued item goes through brief, plan, implementation, review, and a manual test guide, with a fresh agent for each stage.
+description: Process the Relay queue. Each queued item goes through brief, plan, implementation, review, quality review, a manual test guide, and a retro, with a fresh agent for each stage.
 argument-hint: "[--max N] [--dry-run] [--stop-after brief|plan|impl]"
 disable-model-invocation: true
 model: sonnet
@@ -22,7 +22,7 @@ Arguments: `$ARGUMENTS`
 - Only `QUEUE` changes `QUEUE.md`. Only `STATE` changes `state.json`. Never edit either file yourself.
 - Never push. Never commit to `main` or `master`.
 - Start one stage agent at a time. Never run two at the same time.
-- Do not read the artifacts that the stage agents write. The exception is the last round of `04-review.md`, when you must write `blocked.md`.
+- Do not read the artifacts that the stage agents write. The exception is the last round of `04-review.md` or `05-quality.md`, when you must write `blocked.md`.
 - Do not ask the user questions during the run. A stage that cannot continue blocks the item, and you go to the next item.
 
 Shorthand used below:
@@ -68,16 +68,19 @@ Run `STATE next <folder>`, adding `--stop-after <stage>` if the user gave it. It
 | `impl` | Start `relay:implementer`. On success run `STATE done <folder> impl`. |
 | `review` | Start `relay:reviewer`. Its last line is `STATUS: pass` or `STATUS: fail - ...`. Run `STATE review <folder> pass` or `STATE review <folder> fail`. |
 | `fix` | Start `relay:implementer` with the prompt `Item folder: <absolute folder path>` and a second line `Fix round: <n>`. On success run `STATE fix <folder>`. |
+| `quality` | Start `relay:quality-reviewer`. Its last line is `STATUS: pass`, `STATUS: fail - ...`, or `STATUS: regressed - ...`. Run `STATE quality <folder> pass`, `fail`, or `regressed`. |
+| `refactor` | Start `relay:implementer` with the prompt `Item folder: <absolute folder path>` and a second line `Refactor round: <n>`. On success run `STATE refactor <folder>`. |
 | `test_guide` | Start `relay:test-guide-writer`. On success run `STATE done <folder> test_guide`. |
+| `retro` | Start `relay:retro-writer`. On success run `STATE done <folder> retro`. |
 | `finish` | Go to "Finish the item". |
 | `blocked` | Go to "Block the item". Use `reason` as the reason. |
 | `stop` | Go to "Stop the item". |
 
-The prompt for every agent is `Item folder: <absolute path of the item folder>` and nothing else, except the fix round line above. `<n>` is the number of fix rounds so far plus one. Read it from `STATE show <folder>`.
+The prompt for every agent is `Item folder: <absolute path of the item folder>` and nothing else, except the fix and refactor round lines above. `<n>` is the number of rounds so far plus one: `fix_rounds` for a fix round, `refactor_rounds` for a refactor round. Read it from `STATE show <folder>`.
 
 After an agent returns, read the last line of its reply.
 
-- A line that matches the table (`STATUS: done`, `STATUS: pass`, or `STATUS: fail - ...`) is a success. Run the `STATE` command from the table.
+- A line that matches the table (`STATUS: done`, `STATUS: pass`, `STATUS: fail - ...`, or `STATUS: regressed - ...`) is a success. Run the `STATE` command from the table.
 - A line `STATUS: blocked - ...`, a missing status line, or an agent error means the stage failed. Go to "Block the item". Do not run a `STATE` command for it.
 
 If a `STATE` command exits with an error, go to "Block the item" with the error text as the reason.
@@ -91,7 +94,7 @@ If a `STATE` command exits with an error, go to "Block the item" with the error 
 
 ### Block the item
 
-1. If the stage agent did not write `<folder>/blocked.md`, write it. Give the reason as a question for the user. If the reason is a failed review, add the failed criteria and `must-fix` findings from the last round of `04-review.md`.
+1. If the stage agent did not write `<folder>/blocked.md`, write it. Give the reason as a question for the user. If the reason is a failed review, add the failed criteria and `must-fix` findings from the last round of `04-review.md`. If the reason is a failed quality review, add the `must-fix` findings and the proof command result from the last round of `05-quality.md`.
 2. Run `QUEUE finish <id> --status blocked`.
 3. Run `git stash push --include-untracked -m "<id>" -- . ":(exclude)QUEUE.md" ":(exclude).relay"`. This removes the partial code changes and keeps the item folder. If it prints "No local changes to save", continue.
 4. Run `git add QUEUE.md .relay`, then `git commit` with the message `relay: block <id>`.
@@ -109,6 +112,6 @@ If you handled at least one item:
 
 1. Run `STATE report --run-id <run id> --branch <branch> --items <handled ids, comma-separated> --out .relay/runs/<run id>/RUN-REPORT.md`.
 2. Run `git add .relay QUEUE.md`, then `git commit` with the message `relay: run report <run id>`.
-3. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed.
+3. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. Read the `Quality debt` and `Process proposals` sections of `RUN-REPORT.md`, if they exist. Name the items with quality debt, and give the number of prompt proposals. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed.
 
 If you handled no items, say that the queue has nothing to run.

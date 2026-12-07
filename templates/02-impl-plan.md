@@ -9,6 +9,13 @@ Two or three sentences: the approach and why.
 | File | Change |
 |---|---|
 
+## Reuse
+
+Existing helpers, patterns, and test fixtures that the change must use. Write `None found` and the searches that you ran if none applies.
+
+| Path and symbol | What it does | Used in step |
+|---|---|---|
+
 ## Steps
 
 Ordered. Each step names the file, the change, and the reason.

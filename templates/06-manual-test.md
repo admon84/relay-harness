@@ -22,4 +22,5 @@ Choices from `decisions.md` that change what you see.
 
 ## Known gaps
 
+- Debt: <open quality must-fix findings from `05-quality.md`>
 - <review notes, and what this guide cannot test>

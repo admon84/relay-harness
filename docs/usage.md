@@ -10,6 +10,7 @@ Relay keeps all of its other files in that same project:
 - `.relay/items/<id>/` holds the files for each item: brief, plan, log, review, decisions, and test guide.
 - `.relay/runs/<run id>/RUN-REPORT.md` holds the report of each run.
 - `.relay/config.json` holds optional settings for the project.
+- `.relay/lessons.md` holds the traps of the project that Relay learned. Each item can add up to three. You can edit or delete entries.
 
 Two projects never share a queue or a `.relay` folder. You install the Relay plugin once, and it works in every project.
 
@@ -58,15 +59,17 @@ For a run without you at the keyboard, run this command in the project root:
 claude -p "/relay:run --max 10" --permission-mode auto --permission-prompts none --max-budget-usd 20
 ```
 
-Each item costs about $0.50 to $1 for a small change. Larger items cost more. Always set `--max` or `--max-budget-usd` for an unattended run.
+Each item costs about $0.50 to $1 for a small change. Larger items cost more. The quality review and the retro add to this cost. The new cost is not measured yet. Always set `--max` or `--max-budget-usd` for an unattended run.
 
 ## What a run does
 
 1. Relay creates the branch `relay/run-<date>-<n>` from your current branch. If you already are on a `relay/run-` branch, it stays there.
-2. For each queued item, a fresh agent writes the brief, then the plan, then the code. Another agent reviews the code. A failed review sends the item back for a fix, two rounds at most. A last agent writes the manual test guide.
-3. Each finished item gets one commit. Relay never pushes.
-4. An item that cannot continue becomes blocked, and Relay goes to the next item.
-5. At the end, Relay writes `RUN-REPORT.md`.
+2. For each queued item, a fresh agent writes the brief, then the plan, then the code. Another agent reviews the code against the acceptance criteria. A failed review sends the item back for a fix, two rounds at most.
+3. A quality reviewer then grades the design and code quality against the quality rubric and your `CLAUDE.md` files. A failed quality review sends the item back for a refactor, two rounds at most. If findings are still open after that, the item is committed with quality debt. If a refactor breaks the proof command, the item is blocked.
+4. An agent writes the manual test guide. A last agent writes a retro: it adds lessons to `.relay/lessons.md` and proposes changes to the Relay prompts.
+5. Each finished item gets one commit. Relay never pushes.
+6. An item that cannot continue becomes blocked, and Relay goes to the next item.
+7. At the end, Relay writes `RUN-REPORT.md`.
 
 If you stop a run, run `/relay:run` again. Each item continues from the last stage that finished.
 
@@ -82,10 +85,12 @@ If you stop a run, run `/relay:run` again. Each item continues from the last sta
 ## After a run
 
 1. Read `.relay/runs/<run id>/RUN-REPORT.md`. It lists each item, its commit, and any blocked question.
-2. Check out the run branch and test each item with its `05-manual-test.md`.
-3. Read `decisions.md` of each item. It lists every choice that Relay made for you. If a choice is wrong, fix the code or open a new item.
-4. Merge the run branch yourself. To remove one item, run `git revert <commit>`.
-5. Leave the tested items in `QUEUE.md` for now. When the queue gets long, run `/relay:clean`. It moves every done item, with its details, to `.relay/queue-archive.md`. Relay never reads the archive, and the files in `.relay/items/` stay as they are. `/relay:status` tells you when more than 20 items are done.
+2. Check out the run branch and test each item with its `06-manual-test.md`.
+3. For each item in the Quality debt section of the report, read the last round of its `05-quality.md`. Fix the debt, or accept it.
+4. Read the Process proposals section of the report. Relay never changes its own prompts. To accept a proposal, edit the prompt in the Relay repository and log the change in its `docs/changelog.md`.
+5. Read `decisions.md` of each item. It lists every choice that Relay made for you. If a choice is wrong, fix the code or open a new item.
+6. Merge the run branch yourself. To remove one item, run `git revert <commit>`.
+7. Leave the tested items in `QUEUE.md` for now. When the queue gets long, run `/relay:clean`. It moves every done item, with its details, to `.relay/queue-archive.md`. Relay never reads the archive, and the files in `.relay/items/` stay as they are. `/relay:status` tells you when more than 20 items are done.
 
 To retry a blocked item, take these steps:
 

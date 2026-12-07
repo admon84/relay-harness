@@ -14,6 +14,22 @@ import relay_state as hs  # noqa: E402
 AFTER_IMPL = hs.ItemState(completed=("brief", "plan", "impl"))
 
 
+def review(state, result):
+    return hs.record_loop_result(state, hs.REVIEW_LOOP, result)
+
+
+def fix(state):
+    return hs.record_loop_round(state, hs.REVIEW_LOOP)
+
+
+def quality(state, result):
+    return hs.record_loop_result(state, hs.QUALITY_LOOP, result)
+
+
+def refactor(state):
+    return hs.record_loop_round(state, hs.QUALITY_LOOP)
+
+
 def stage_of(state, stop_after=None):
     return hs.next_step(state, stop_after).stage
 
@@ -29,27 +45,36 @@ class NextStepTests(unittest.TestCase):
             state = hs.mark_done(state, expected)
         self.assertEqual(stage_of(state), "review")
 
-    def test_passing_review_leads_to_test_guide_then_finish(self):
-        state = hs.record_review(AFTER_IMPL, "pass")
+    def test_passing_reviews_lead_to_test_guide_then_retro_then_finish(self):
+        state = review(AFTER_IMPL, "pass")
+        self.assertEqual(stage_of(state), "quality")
+        state = quality(state, "pass")
         self.assertEqual(stage_of(state), "test_guide")
-        self.assertEqual(stage_of(hs.mark_done(state, "test_guide")), "finish")
+        state = hs.mark_done(state, "test_guide")
+        self.assertEqual(stage_of(state), "retro")
+        self.assertEqual(stage_of(hs.mark_done(state, "retro")), "finish")
 
     def test_failing_review_leads_to_fix_then_review_again(self):
-        state = hs.record_review(AFTER_IMPL, "fail")
+        state = review(AFTER_IMPL, "fail")
         self.assertEqual(stage_of(state), "fix")
-        state = hs.record_fix(state)
+        state = fix(state)
         self.assertEqual(stage_of(state), "review")
-        state = hs.record_review(state, "pass")
-        self.assertEqual(stage_of(state), "test_guide")
+        state = review(state, "pass")
+        self.assertEqual(stage_of(state), "quality")
 
     def test_item_blocks_after_two_failed_fix_rounds(self):
         state = AFTER_IMPL
         for _ in range(hs.MAX_FIX_ROUNDS):
-            state = hs.record_fix(hs.record_review(state, "fail"))
-        state = hs.record_review(state, "fail")
+            state = fix(review(state, "fail"))
+        state = review(state, "fail")
         step = hs.next_step(state)
         self.assertEqual(step.stage, "blocked")
         self.assertIn("2 fix rounds", step.reason)
+
+    def test_review_must_pass_before_the_quality_review(self):
+        self.assertEqual(stage_of(review(AFTER_IMPL, "fail")), "fix")
+        with self.assertRaises(hs.StateError):
+            quality(review(AFTER_IMPL, "fail"), "pass")
 
     def test_stop_after_stops_once_that_stage_is_complete(self):
         self.assertEqual(stage_of(hs.ItemState(), "brief"), "brief")
@@ -59,6 +84,56 @@ class NextStepTests(unittest.TestCase):
 
     def test_resume_skips_completed_stages(self):
         self.assertEqual(stage_of(hs.ItemState(completed=("brief", "plan"))), "impl")
+
+
+AFTER_REVIEW = review(AFTER_IMPL, "pass")
+
+
+def exhaust_quality(last_result):
+    state = AFTER_REVIEW
+    for _ in range(hs.MAX_FIX_ROUNDS):
+        state = refactor(quality(state, "fail"))
+    return quality(state, last_result)
+
+
+class QualityLoopTests(unittest.TestCase):
+    def test_failing_quality_review_leads_to_refactor_then_quality_again(self):
+        state = quality(AFTER_REVIEW, "fail")
+        self.assertEqual(stage_of(state), "refactor")
+        state = refactor(state)
+        self.assertEqual(stage_of(state), "quality")
+        self.assertEqual(stage_of(quality(state, "pass")), "test_guide")
+
+    def test_regressed_result_gets_a_refactor_round(self):
+        self.assertEqual(stage_of(quality(AFTER_REVIEW, "regressed")), "refactor")
+
+    def test_failing_quality_after_all_rounds_continues_as_debt(self):
+        state = exhaust_quality("fail")
+        self.assertEqual(stage_of(state), "test_guide")
+        self.assertTrue(state.quality_debt)
+
+    def test_regressed_quality_after_all_rounds_blocks(self):
+        state = exhaust_quality("regressed")
+        step = hs.next_step(state)
+        self.assertEqual(step.stage, "blocked")
+        self.assertIn("2 refactor rounds", step.reason)
+        self.assertIn("regressed", step.reason)
+        self.assertFalse(state.quality_debt)
+
+    def test_debt_only_once_the_loop_is_over(self):
+        self.assertFalse(AFTER_REVIEW.quality_debt)
+        self.assertFalse(quality(AFTER_REVIEW, "fail").quality_debt)
+        self.assertFalse(quality(AFTER_REVIEW, "pass").quality_debt)
+
+    def test_quality_rejects_an_unknown_result(self):
+        with self.assertRaisesRegex(hs.StateError, "regressed"):
+            quality(AFTER_REVIEW, "maybe")
+
+    def test_review_loop_has_no_debt(self):
+        state = AFTER_IMPL
+        for _ in range(hs.MAX_FIX_ROUNDS):
+            state = fix(review(state, "fail"))
+        self.assertFalse(hs.has_debt(review(state, "fail").review, hs.REVIEW_LOOP))
 
 
 class TransitionGuardTests(unittest.TestCase):
@@ -72,13 +147,13 @@ class TransitionGuardTests(unittest.TestCase):
 
     def test_review_needs_a_review_to_be_next(self):
         with self.assertRaises(hs.StateError):
-            hs.record_review(hs.ItemState(), "pass")
+            review(hs.ItemState(), "pass")
         with self.assertRaises(hs.StateError):
-            hs.record_review(AFTER_IMPL, "maybe")
+            review(AFTER_IMPL, "maybe")
 
     def test_fix_needs_a_failed_review(self):
         with self.assertRaises(hs.StateError):
-            hs.record_fix(AFTER_IMPL)
+            fix(AFTER_IMPL)
 
     def test_state_is_not_changed_in_place(self):
         hs.mark_done(hs.ItemState(), "brief")
@@ -89,15 +164,20 @@ class RetryTests(unittest.TestCase):
     def exhausted_state(self):
         state = AFTER_IMPL
         for _ in range(hs.MAX_FIX_ROUNDS):
-            state = hs.record_fix(hs.record_review(state, "fail"))
-        return hs.record_review(state, "fail")
+            state = fix(review(state, "fail"))
+        return review(state, "fail")
 
     def test_item_that_used_up_its_fix_rounds_can_run_again(self):
         self.assertEqual(stage_of(self.exhausted_state()), "blocked")
         self.assertEqual(stage_of(hs.reset_for_retry(self.exhausted_state())), "impl")
 
     def test_retry_keeps_brief_and_plan_and_drops_later_work(self):
-        state = hs.ItemState(("brief", "plan", "impl", "test_guide"), ("pass",), 0, "abc")
+        state = hs.ItemState(
+            ("brief", "plan", "impl", "test_guide"),
+            hs.LoopState(("pass",)),
+            hs.LoopState(("fail",), 1),
+            "abc",
+        )
         self.assertEqual(hs.reset_for_retry(state), hs.ItemState(("brief", "plan")))
 
     def test_item_blocked_at_the_brief_restarts_at_the_brief(self):
@@ -127,9 +207,12 @@ class RemainingStagesTests(unittest.TestCase):
     def test_fresh_item_has_every_stage(self):
         self.assertEqual(hs.remaining_stages(hs.ItemState()), list(hs.STAGES))
 
-    def test_passed_review_is_not_remaining(self):
-        state = hs.record_review(AFTER_IMPL, "pass")
-        self.assertEqual(hs.remaining_stages(state), ["test_guide"])
+    def test_passed_reviews_are_not_remaining(self):
+        self.assertEqual(hs.remaining_stages(AFTER_REVIEW), ["quality", "test_guide", "retro"])
+        self.assertEqual(hs.remaining_stages(quality(AFTER_REVIEW, "pass")), ["test_guide", "retro"])
+
+    def test_quality_debt_is_not_remaining(self):
+        self.assertEqual(hs.remaining_stages(exhaust_quality("fail")), ["test_guide", "retro"])
 
 
 class StateFileTests(unittest.TestCase):
@@ -142,9 +225,18 @@ class StateFileTests(unittest.TestCase):
         self.assertEqual(hs.read_state(self.folder), hs.ItemState())
 
     def test_state_round_trips_and_creates_the_folder(self):
-        state = hs.ItemState(("brief",), ("fail",), 1, "abc123")
+        state = hs.ItemState(("brief",), hs.LoopState(("fail",), 1), hs.LoopState(("pass",)), "abc123")
         hs.write_state(self.folder, state)
         self.assertEqual(hs.read_state(self.folder), state)
+
+    def test_state_file_from_before_the_quality_loop_loads(self):
+        self.folder.mkdir(parents=True)
+        old = {"completed": ["brief", "plan", "impl"], "reviews": ["fail", "pass"], "fix_rounds": 1, "commit": None}
+        (self.folder / hs.STATE_FILE).write_text(json.dumps(old), encoding="utf-8")
+        state = hs.read_state(self.folder)
+        self.assertEqual(state.review, hs.LoopState(("fail", "pass"), 1))
+        self.assertEqual(state.quality, hs.LoopState())
+        self.assertEqual(stage_of(state), "quality")
 
     def test_corrupt_file_raises_with_the_path(self):
         self.folder.mkdir(parents=True)
@@ -176,6 +268,9 @@ class DryRunTests(unittest.TestCase):
         self.assertIn("(new) [queued] Do a thing", text)
         self.assertIn("brief       brief-writer       sonnet/high", text)
         self.assertIn("test_guide  test-guide-writer", text)
+        self.assertIn("quality     quality-reviewer", text)
+        self.assertIn("retro       retro-writer", text)
+        self.assertIn("2 refactor rounds (implementer, then quality-reviewer)", text)
 
     def test_resumed_item_lists_only_remaining_stages(self):
         item = make_item("~", "x")
@@ -190,20 +285,74 @@ class DryRunTests(unittest.TestCase):
 class ReportTests(unittest.TestCase):
     def test_report_has_a_table_row_and_a_blocked_section(self):
         rows = [
-            hs.ReportRow("a", "Add a", "done", "abc1234", 2, 1, 3, True),
-            hs.ReportRow("b", "Add b", "blocked", None, 3, 2, 1, False, ["Which scope?", "Option A"]),
-            hs.ReportRow("c", "Add c", "stopped", None, 0, 0, 0, False),
+            hs.ReportRow(
+                "a", "Add a", "done", "abc1234", reviews=2, fix_rounds=1,
+                quality_reviews=2, refactor_rounds=1, decisions=3, has_manual_test=True,
+            ),
+            hs.ReportRow("b", "Add b", "blocked", reviews=3, fix_rounds=2, blocked_note=["Which scope?", "Option A"]),
+            hs.ReportRow("c", "Add c", "stopped"),
         ]
         text = hs.render_report("2026-12-06-1", "relay/run-2026-12-06-1", rows)
-        self.assertIn("| a: Add a | done | `abc1234` | 2 | 1 | 3 | `.relay/items/a/05-manual-test.md` |", text)
+        self.assertIn("| a: Add a | done | `abc1234` | 2 | 1 | 2 | 1 | 3 | `.relay/items/a/06-manual-test.md` |", text)
         self.assertIn("## Blocked: b", text)
         self.assertIn("> Which scope?", text)
         self.assertIn("- c: run `/relay:run` again to continue.", text)
 
     def test_report_without_problems_has_no_extra_sections(self):
-        text = hs.render_report("r", "b", [hs.ReportRow("a", "A", "done", "x", 1, 0, 0, True)])
-        self.assertNotIn("## Blocked", text)
-        self.assertNotIn("## Stopped", text)
+        text = hs.render_report("r", "b", [hs.ReportRow("a", "A", "done", "x", reviews=1, has_manual_test=True)])
+        for heading in ("## Blocked", "## Stopped", "## Quality debt", "## Process proposals"):
+            self.assertNotIn(heading, text)
+
+    def test_report_lists_quality_debt_and_process_proposals(self):
+        rows = [
+            hs.ReportRow("a", "A", "done", "x", quality_debt=True, proposals=["agents/reviewer.md: run lint"]),
+            hs.ReportRow("b", "B", "done", "y", proposals=["skills/quality-rubric/SKILL.md: add a rule"]),
+        ]
+        text = hs.render_report("r", "b", rows)
+        self.assertIn("## Quality debt", text)
+        self.assertIn("- a: `.relay/items/a/05-quality.md`", text)
+        self.assertNotIn("- b: `.relay/items/b/05-quality.md`", text)
+        self.assertIn("## Process proposals", text)
+        self.assertIn("### a\n\n- agents/reviewer.md: run lint", text)
+        self.assertIn("### b\n\n- skills/quality-rubric/SKILL.md: add a rule", text)
+
+
+class CollectReportRowTests(unittest.TestCase):
+    def test_done_item_reads_debt_and_proposals_from_its_folder(self):
+        with tempfile.TemporaryDirectory() as name:
+            items_dir = Path(name)
+            folder = items_dir / "a"
+            hs.write_state(folder, hs.mark_done(hs.mark_done(exhaust_quality("fail"), "test_guide"), "retro"))
+            (folder / hs.MANUAL_TEST_FILE).write_text("# Test\n", encoding="utf-8")
+            (folder / hs.RETRO_FILE).write_text("## Prompt proposals\n\n- agents/x.md: y\n", encoding="utf-8")
+            row = hs.collect_report_row(make_item("x", "a"), items_dir)
+            self.assertEqual((row.outcome, row.quality_reviews, row.refactor_rounds), ("done", 3, 2))
+            self.assertTrue(row.quality_debt)
+            self.assertTrue(row.has_manual_test)
+            self.assertEqual(row.proposals, ["agents/x.md: y"])
+
+    def test_unfinished_item_has_no_debt(self):
+        with tempfile.TemporaryDirectory() as name:
+            hs.write_state(Path(name) / "a", exhaust_quality("fail"))
+            self.assertFalse(hs.collect_report_row(make_item("~", "a"), Path(name)).quality_debt)
+
+
+class ListSectionTests(unittest.TestCase):
+    def test_reads_only_the_items_under_the_heading(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "07-retro.md"
+            path.write_text(
+                "# Retro\n\n## Rounds\n\n- not this\n\n## Prompt proposals\n\n- first\nprose\n- second\n\n## Lessons\n\n- not this\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(hs.read_list_section(path, "Prompt proposals"), ["first", "second"])
+
+    def test_missing_file_or_heading_gives_no_items(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "07-retro.md"
+            self.assertEqual(hs.read_list_section(path, "Prompt proposals"), [])
+            path.write_text("# Retro\n\n- loose\n", encoding="utf-8")
+            self.assertEqual(hs.read_list_section(path, "Prompt proposals"), [])
 
 
 class CommandLineTests(unittest.TestCase):
@@ -232,10 +381,17 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(json.loads(self.call("next", folder)[1])["stage"], "fix")
         self.assertEqual(self.call("fix", folder)[0], 0)
         self.assertEqual(self.call("review", folder, "pass")[0], 0)
+        self.assertEqual(self.call("quality", folder, "regressed")[0], 0)
+        self.assertEqual(json.loads(self.call("next", folder)[1])["stage"], "refactor")
+        self.assertEqual(self.call("refactor", folder)[0], 0)
+        self.assertEqual(self.call("quality", folder, "pass")[0], 0)
         self.assertEqual(self.call("done", folder, "test_guide")[0], 0)
+        self.assertEqual(self.call("done", folder, "retro")[0], 0)
         self.assertEqual(json.loads(self.call("next", folder)[1])["stage"], "finish")
         self.assertEqual(self.call("commit", folder, "abc123")[0], 0)
-        self.assertEqual(json.loads(self.call("show", folder)[1])["commit"], "abc123")
+        shown = json.loads(self.call("show", folder)[1])
+        self.assertEqual(shown["commit"], "abc123")
+        self.assertEqual((shown["quality_reviews"], shown["refactor_rounds"]), (["regressed", "pass"], 1))
 
     def test_next_with_stop_after(self):
         folder = str(self.folder)

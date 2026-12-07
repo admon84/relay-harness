@@ -2,6 +2,16 @@
 
 Record each change to a prompt, and why. Start each entry with the date.
 
+## 2026-12-06 (quality review, retro)
+
+- Added the `quality` stage after the correctness review. The new `quality-reviewer` agent grades the design and code quality of the changed lines against the new `quality-rubric` skill and the `CLAUDE.md` files. Each `must-fix` must name the file and line, the rule, and for a reuse finding the code to reuse. A failed quality review sends the item to the implementer for a refactor round, two at most. If findings are still open after that, the item is committed and the report lists it under Quality debt. If a refactor breaks the proof command (`regressed`), the item is blocked, so that broken code is never committed.
+- The correctness `reviewer` no longer grades style and design. Two reviewers that grade the same rule can make one finding cost two rounds.
+- The `quality-rubric` skill is the one definition of the quality bar. The plan writer, the implementer, and the quality reviewer preload it. The plan has a new Reuse section, so that a missed helper is found before the code exists, not in a refactor round.
+- Added the `retro` stage at the end of each item. The new `retro-writer` agent finds the root cause of each failed round, adds at most three repository lessons to `.relay/lessons.md`, and proposes Relay prompt changes. The run report collects the proposals. The retro never edits Relay: the user decides on each proposal. The implementer, the reviewer, and the quality reviewer now also read `.relay/lessons.md`.
+- `relay_state.py` runs both loops through one `LoopSpec`, so that the review and quality loops share the same tested code. `state.json` keeps the keys `reviews` and `fix_rounds`, and adds `quality_reviews` and `refactor_rounds`. An older state file loads without a migration.
+- Renamed the test guide from `05-manual-test.md` to `06-manual-test.md`, so that the file numbers follow the stage order. `05-quality.md` and `07-retro.md` are new. Raised the plugin version to 0.4.0.
+- The new stages are covered by unit tests only. They have not run on a real item.
+
 ## 2026-12-06 (clean)
 
 - Added `/relay:clean` and `relay_queue.py clean`. It removes every `[x]` item from `QUEUE.md`, wherever it is in the file, and appends the items to `.relay/queue-archive.md`. The archive is written first, so a crash can duplicate an item but not lose one. `/relay:status` suggests the command when more than 20 items are done. Raised the plugin version to 0.3.0.

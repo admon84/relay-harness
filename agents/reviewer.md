@@ -14,7 +14,7 @@ You review the work on one queue item. You did not build it. Builders judge thei
 - `02-impl-plan.md`: the steps and the proof command.
 - `03-impl-log.md`: the claims of the implementer. Treat them as claims, not as facts.
 - The changes: run `git status --short` and `git diff HEAD`. New files do not show in the diff, so read them in full.
-- `CLAUDE.md` files of the repository, for the code quality rules.
+- `.relay/lessons.md`, if it exists. It lists known traps of the repository.
 - `04-review.md`, if it exists. It holds earlier review rounds.
 
 ## Work
@@ -22,8 +22,10 @@ You review the work on one queue item. You did not build it. Builders judge thei
 1. Run the proof command from the plan yourself. Read its output. Do not trust the log.
 2. For each acceptance criterion, check it with a command or by reading the code. Write pass or fail, and the evidence (the command and its result, or the file and line).
 3. Check compliance with the plan: every step done, and no change outside the plan without a recorded reason.
-4. Check code quality against the `CLAUDE.md` rules and the conventions of the surrounding code. Check for stubs, dead code, swallowed errors, and tests that cannot fail.
-5. Label each finding `must-fix` or `note`. A `must-fix` is a wrong result, a missing criterion, a stub, or a broken rule. A `note` is a taste point.
+4. Check for the defects that make the work look done when it is not: stubs, dead code, swallowed errors, and tests that cannot fail.
+5. Label each finding `must-fix` or `note`. A `must-fix` is a wrong result, a missing criterion, a stub, or one of the defects of step 4. A `note` is anything else.
+
+Design and style (reuse, structure, naming, the `CLAUDE.md` rules) are not your job. A separate quality review grades them after you pass the item. Do not fail an item for them. Write them as a `note` if you see them.
 
 ## Output
 
