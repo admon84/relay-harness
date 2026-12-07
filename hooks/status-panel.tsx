@@ -11,6 +11,8 @@ import type { Row, RunEvent } from './status-model'
 
 const POLL_MS = 5000
 const STATUS_TIMEOUT_MS = 10_000
+// The same candidates, in the same order, as bin/relay-script.
+const PYTHON_COMMANDS = ['python3', 'python']
 
 const runAtom = atom({ plugin: 'relay', key: 'run' } as const, null)
 const statusAtom = atom({ plugin: 'relay', key: 'status' } as const, null)
@@ -20,9 +22,31 @@ const errorAtom = atom({ plugin: 'relay', key: 'statusError' } as const, null)
 let timer: Timer | null = null
 let refreshing: Promise<void> | null = null
 let isStale = false
+let python: string | null = null
 
 async function dispatch($: EngineInterface, event: RunEvent) {
   await update($, runAtom, run => reduce(run, event))
+}
+
+/**
+ * Finds the first Python command that runs, and keeps it for the session. Windows can hold a
+ * `python3` that starts but only points to the Microsoft Store, so the exit code counts too.
+ */
+async function findPython($: EngineInterface): Promise<string> {
+  if (python) return python
+
+  const failures: string[] = []
+  for (const command of PYTHON_COMMANDS) {
+    try {
+      const probe = await $.process.run([command, '-c', ''], { timeoutMs: STATUS_TIMEOUT_MS })
+      if (probe.exitCode === 0) return (python = command)
+      failures.push(`${command} exited with code ${probe.exitCode}`)
+    } catch (error) {
+      // A command that cannot start is expected here: try the next one.
+      failures.push(`${command}: ${String(error)}`)
+    }
+  }
+  throw new Error(`no working Python 3 (${failures.join('; ')})`)
 }
 
 async function readStatus($: EngineInterface) {
@@ -33,7 +57,7 @@ async function readStatus($: EngineInterface) {
   try {
     const script = `${$.plugin.root}/scripts/relay_state.py`
     // -B keeps __pycache__ out of the plugin folder.
-    const result = await $.process.run(['python', '-B', script, ...statusArgs(run)], {
+    const result = await $.process.run([await findPython($), '-B', script, ...statusArgs(run)], {
       timeoutMs: STATUS_TIMEOUT_MS,
     })
     if (result.exitCode !== 0) {

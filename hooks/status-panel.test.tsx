@@ -40,7 +40,13 @@ const item = (status: RelayItem['status'], words: string[], next = 'review', rea
 
 const RUNNING = item('in_progress', ['[brief]', '[plan]', '[impl]', '>review', 'quality', 'test_guide', 'retro'])
 
-type World = { status: RelayStatus; exitCode: number; calls: (readonly string[])[] }
+type World = {
+  status: RelayStatus
+  exitCode: number
+  missing: string[] // commands that cannot start
+  broken: string[] // commands that start and fail, such as the Microsoft Store alias
+  calls: (readonly string[])[]
+}
 
 /** Stands for the engine beneath the plugin, with a status script that answers from `world.status`. */
 function engine(on: On) {
@@ -48,20 +54,24 @@ function engine(on: On) {
   const world: World = {
     status: { pause_requested: false, left: 2, max_rounds: 2, items: [RUNNING] },
     exitCode: 0,
+    missing: [],
+    broken: [],
     calls: [],
   }
 
+  const exited = (exitCode: number, stdout = '', stderr = '') => ({
+    value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false },
+  })
+
   on('process.run', (_, e) => {
     world.calls.push(e.argv)
-    return {
-      value: {
-        exitCode: world.exitCode,
-        stdout: JSON.stringify(world.status),
-        stderr: world.exitCode ? 'relay_state.py: cannot read state.json' : '',
-        isStdoutTruncated: false,
-        isStderrTruncated: false,
-      },
-    }
+    const [command = '', flag] = e.argv
+    if (world.missing.includes(command)) throw new Error(`spawn ${command} ENOENT`)
+    if (world.broken.includes(command)) return exited(49)
+    if (flag === '-c') return exited(0)
+
+    const stderr = world.exitCode ? 'relay_state.py: cannot read state.json' : ''
+    return exited(world.exitCode, JSON.stringify(world.status), stderr)
   })
   on('command.run', () => ({ text: 'command ran' }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
@@ -159,6 +169,20 @@ describe('events', () => {
 
     expect(world.calls.length).toBe(calls + 1)
   })
+
+  for (const failure of ['missing', 'broken'] as const) {
+    test(`uses python when python3 is ${failure}, and looks for it only once`, async ($, on) => {
+      const { clock, world } = engine(on)
+      world[failure] = ['python3']
+
+      await command($)
+      await clock.settle()
+      await clock.advance(5000)
+
+      const commands = world.calls.map(argv => `${argv[0]} ${argv[1]}`)
+      expect(commands).toEqual(['python3 -c', 'python -c', 'python -B', 'python -B'])
+    })
+  }
 })
 
 for (const surface of SURFACES) {
@@ -304,6 +328,18 @@ for (const surface of SURFACES) {
       const ui = await $.ui.mount(band(surface))
 
       await shows(ui, 'relay_state.py: cannot read state.json')
+    })
+
+    test('no working Python shows its message', async ($, on) => {
+      const { clock, world } = engine(on)
+      world.missing = ['python3']
+      world.broken = ['python']
+
+      await command($)
+      await clock.settle()
+      const ui = await $.ui.mount(band(surface))
+
+      await shows(ui, /no working Python 3/)
     })
   })
 }

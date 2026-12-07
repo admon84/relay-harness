@@ -1,0 +1,22 @@
+#!/bin/sh
+# Runs a Relay script with Python 3. Claude Code puts bin/ on the PATH of the Bash tool,
+# so the skills call this by name and their permissions cover the Relay scripts only.
+case "$1" in
+  queue | state) script="$(dirname "$0")/../scripts/relay_$1.py" ;;
+  *)
+    echo "usage: relay-script queue|state <arguments>" >&2
+    exit 2
+    ;;
+esac
+shift
+
+# Windows can hold a `python3` that only points to the Microsoft Store, so run each
+# candidate instead of looking it up. -B keeps __pycache__ out of the plugin folder.
+for python in python3 python; do
+  if "$python" -c '' >/dev/null 2>&1; then
+    exec "$python" -B "$script" "$@"
+  fi
+done
+
+echo "relay-script: no working Python 3 on PATH (tried python3 and python)" >&2
+exit 127

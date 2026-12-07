@@ -1,0 +1,2 @@
+# A checkout with CRLF line endings cannot run the shell script.
+bin/* text eol=lf

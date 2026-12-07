@@ -4,7 +4,7 @@ description: Process the Relay queue. Each queued item goes through brief, plan,
 argument-hint: "[--max N] [--dry-run] [--stop-after brief|plan|impl]"
 disable-model-invocation: true
 model: sonnet
-allowed-tools: Bash(python *) Bash(git *) Read Write Glob
+allowed-tools: Bash(relay-script *) Bash(git *) Read Write Glob
 ---
 
 # Run the queue
@@ -25,11 +25,11 @@ Arguments: `$ARGUMENTS`
 - Do not read the artifacts that the stage agents write. The exception is the last round of `04-review.md` or `05-quality.md`, when you must write `blocked.md`.
 - Do not ask the user questions during the run. A stage that cannot continue blocks the item, and you go to the next item.
 
-Shorthand used below:
+Run every command with the Bash tool. Shorthand used below:
 
 ```
-QUEUE = python "${CLAUDE_PLUGIN_ROOT}/scripts/relay_queue.py"
-STATE = python "${CLAUDE_PLUGIN_ROOT}/scripts/relay_state.py"
+QUEUE = relay-script queue
+STATE = relay-script state
 ```
 
 `<folder>` means the item folder `.relay/items/<id>` in the repository root.
