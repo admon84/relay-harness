@@ -164,7 +164,6 @@ export const register: Register = on => {
       await read($, statusAtom),
       await read($, errorAtom),
       await $.clock.now(),
-      e.props.bodyColumns,
     )
     const { Box, Button, Text } = $.ui.resolve(e)
 
@@ -173,13 +172,18 @@ export const register: Register = on => {
         {rows.map(row => (
           <Text wrap="truncate-end">
             {row.map(segment => (
-              <Text color={segment.color} dimColor={segment.isDim}>
+              <Text color={segment.color} dimColor={segment.isDim} bold={segment.isBold}>
                 {segment.text}
               </Text>
             ))}
           </Text>
         ))}
-        {canDismiss && <Button key="dismiss" label="Dismiss" onPress={() => dispatch($, { type: 'dismissed' })} />}
+        {canDismiss && (
+          // Lines the button up with the values, past the label column.
+          <Box paddingLeft={8}>
+            <Button key="dismiss" label="Dismiss" onPress={() => dispatch($, { type: 'dismissed' })} />
+          </Box>
+        )}
       </Box>
     )
   }).catch(($, e, next) => next(e))

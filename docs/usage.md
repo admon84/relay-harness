@@ -66,17 +66,29 @@ To stop an unattended run early, start Claude Code in the same project root and 
 
 ## Watch a run
 
-A band above the prompt shows the progress of `/relay:run`. The queue bar has one cell for each item of this run:
+A panel above the prompt shows the progress of `/relay:run`. The labels are dim, and the values are bright:
 
-| Cell | Meaning |
+```
+Relay   item 2 of 5
+queue   ■▸···        1 done
+title   Add retry backoff to the fetch client
+stage   ✓✓✓▸···      review (4 of 7)
+agent   reviewer · sonnet · 4 min
+```
+
+The `queue` row has one mark for each item of this run. The `stage` row has one mark for each stage of the current item, then the name of the current stage.
+
+| Mark | Meaning |
 |---|---|
-| `#` | Done |
-| `!` | Blocked |
-| `s` | Stopped with `--stop-after` |
-| `>` | Current |
-| `.` | Left |
+| `■` | Item done |
+| `✓` | Stage done |
+| `▸` | Current |
+| `·` | Waiting |
+| `✗` | Blocked item, or failed stage |
+| `‖` | Item stopped with `--stop-after` |
+| `-` | Stage skipped because the item is blocked |
 
-If a run has more than 20 items, each cell stands for more than one item. In the stage list, `[brief]` is done, `>review` runs now, and `-retro-` is skipped because the item is blocked. After the run, the band shows a summary. To clear it, press Dismiss or send a prompt.
+If a run has more than 20 items, each queue mark stands for more than one item. A failed review adds stages, so the stage count can grow. If an item is blocked, the `see` row gives the file with the question. After the run, the panel shows a summary. To clear it, press Dismiss or send a prompt.
 
 ## What a run does
 

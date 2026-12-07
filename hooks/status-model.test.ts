@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { RelayItem, RelayRun, RelayStageEntry, RelayStatus } from '../types'
-import { chipRows, parseItemId, parseRunArgs, queueBar, queueCounts, reduce, toView } from './status-model'
+import { parseItemId, parseRunArgs, queueBar, queueCounts, reduce, toView } from './status-model'
 import type { Row, RunEvent } from './status-model'
 
 const ID = '2026-12-06-retry-backoff'
@@ -127,7 +127,7 @@ describe('queue counts', () => {
   test('ended items split by outcome, and the current one counts once', () => {
     const counts = queueCounts(status([...earlier, item('in_progress')], 1), null)
     expect(counts).toEqual({ done: 1, blocked: 1, stopped: 1, isWorking: true, left: 1, total: 5 })
-    expect(textOf(queueBar(counts))).toBe('[#!s>.]')
+    expect(textOf(queueBar(counts))).toBe('\u25a0\u2717\u2016\u25b8\u00b7')
   })
 
   test('--max caps the total', () => {
@@ -137,56 +137,60 @@ describe('queue counts', () => {
   test('a long queue is scaled to 20 cells and keeps the marks that matter', () => {
     const counts = queueCounts(status([item('blocked'), item('in_progress')], 58), null)
     const bar = textOf(queueBar(counts))
-    expect(bar).toHaveLength(22)
-    expect(bar).toStartWith('[>')
+    expect(bar).toHaveLength(20)
+    expect(bar).toStartWith('\u25b8')
   })
 })
 
 describe('layout', () => {
-  const long = item('in_progress', {
+  const rowsOf = (run: RelayRun, value: RelayStatus, now = 0) => toView(run, value, null, now).rows.map(textOf)
+  const running = apply(started, agent())!
+
+  const fixing = item('in_progress', {
+    next: { stage: 'fix', reason: null },
     stages: [
-      stage('brief', 'done'),
-      stage('plan', 'done'),
       stage('impl', 'done'),
       stage('review', 'done', { result: 'fail' }),
       stage('fix', 'next', { agent: 'implementer', round: 1 }),
-      stage('review', 'planned', { agent: 'reviewer' }),
-      stage('quality', 'planned'),
       stage('test_guide', 'planned'),
-      stage('retro', 'planned'),
     ],
   })
 
-  test('chips read as in the design', () => {
-    const rows = chipRows(long, 'relay:implementer', 2, 75).map(textOf)
-    expect(rows).toEqual([
-      'stages 4/9  [brief] [plan] [impl] [review fail] >fix 1/2  review  quality',
-      '            test_guide  retro',
+  test('every value starts in the same column', () => {
+    expect(rowsOf(running, status([item('in_progress')], 2), 240_000)).toEqual([
+      'Relay   item 1 of 3',
+      'queue   \u25b8\u00b7\u00b7          ',
+      'title   Add retry backoff to the fetch client',
+      'stage   \u2713\u25b8           review (2 of 2)',
+      'agent   reviewer \u00b7 4 min',
     ])
   })
 
-  test('no row of the band is wider than the band', () => {
-    for (const columns of [60, 75, 135]) {
-      for (const row of chipRows(long, null, 2, columns)) {
-        expect(textOf(row).length).toBeLessThanOrEqual(columns)
-      }
+  test('labels are dim, and values are not', () => {
+    for (const [label, value] of toView(running, status([item('in_progress')]), null, 0).rows.slice(1)) {
+      expect(label?.isDim).toBe(true)
+      expect(value?.isDim).toBeFalsy()
     }
   })
 
-  test('the header counts in plain words when no item is current', () => {
-    const header = (value: RelayStatus) => textOf(toView(apply(started)!, value, null, 0, 75).rows[0]!)
-
-    expect(header(status([], 3))).toBe('Relay  [...]  3 items to run')
-    expect(header(status([], 1))).toBe('Relay  [.]  1 item to run')
-    expect(header(status([item('done')], 2))).toBe('Relay  [#..]  1 done, 2 left')
+  test('a fix round marks the failure and names the round', () => {
+    const idle = apply(started, agent(), { type: 'agentEnded' })!
+    expect(rowsOf(idle, status([fixing]))[3]).toBe(
+      'stage   \u2713\u2717\u25b8\u00b7         next: fix round 1 of 2 (3 of 4)',
+    )
   })
 
-  test('a wide band joins the header with the item, and the stages with the agent', () => {
-    const run = apply(started, agent())!
-    const view = toView(run, status([item('in_progress')], 2), null, 240_000, 135)
-    const rows = view.rows.map(textOf)
-    expect(rows).toHaveLength(2)
-    expect(rows[0]).toMatch(/^Relay {2}\[>\.\.\] {2}item 1 of 3 {3}2 left +2026-12-06-retry-backoff: Add/)
-    expect(rows[1]).toMatch(/^stages 1\/2 {2}\[impl\] >review +agent: reviewer, 4 min$/)
+  test('a failed agent blocks at the first skipped stage', () => {
+    const blocked = item('blocked', { stages: [stage('impl', 'done'), stage('review', 'skipped')] })
+    expect(rowsOf(running, status([blocked]))[3]).toBe('stage   \u2713\u2717           blocked at review')
+  })
+
+  test('the header says what happens between items, and counts in the queue row', () => {
+    const fresh = apply(started)!
+    expect(rowsOf(fresh, status([], 3))).toEqual(['Relay   starting', 'queue   \u00b7\u00b7\u00b7          3 to run'])
+    expect(rowsOf(fresh, status([item('done')], 2)).slice(0, 2)).toEqual([
+      'Relay   between items',
+      'queue   \u25a0\u00b7\u00b7          1 done \u00b7 2 left',
+    ])
   })
 })

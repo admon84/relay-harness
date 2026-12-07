@@ -185,14 +185,14 @@ for (const surface of SURFACES) {
       await clock.advance(240_000)
       const ui = await $.ui.mount(band(surface))
 
-      await shows(ui, 'Relay  [>..]  item 1 of 3')
-      await shows(ui, `${ID}: Add retry backoff`)
-      await shows(ui, 'stages 3/7  [brief] [plan] [impl] >review  quality')
-      await shows(ui, 'agent  reviewer (sonnet), 4 min')
+      await shows(ui, 'Relay   item 1 of 3')
+      await shows(ui, 'title   Add retry backoff')
+      await shows(ui, 'review (4 of 7)')
+      await shows(ui, 'agent   reviewer \u00b7 sonnet \u00b7 4 min')
 
       await report($)
       await clock.settle()
-      await shows(ui, 'next   review (reviewer)')
+      await shows(ui, 'next: review (4 of 7)')
     })
 
     test('fix round', async ($, on) => {
@@ -205,8 +205,7 @@ for (const surface of SURFACES) {
       await clock.settle()
       const ui = await $.ui.mount(band(surface))
 
-      await shows(ui, '[review fail] fix 1/2')
-      await shows(ui, 'note   review failed: 2 stages added (fix 1, review)')
+      await shows(ui, 'fix round 1 of 2 (3 of 5)')
     })
 
     test('blocked', async ($, on) => {
@@ -220,11 +219,10 @@ for (const surface of SURFACES) {
       await clock.settle()
       const ui = await $.ui.mount(band(surface))
 
-      await shows(ui, 'Relay  [!..]  1 blocked, 2 left')
-      await shows(ui, `${ID}: blocked`)
-      await shows(ui, '-quality-  -retro-')
-      await shows(ui, 'reason the review still fails')
-      await shows(ui, `The question is in .relay/items/${ID}/blocked.md`)
+      await shows(ui, 'Relay   between items')
+      await shows(ui, '1 blocked \u00b7 2 left')
+      await shows(ui, 'blocked at review')
+      await shows(ui, `see     .relay/items/${ID}/blocked.md`)
     })
 
     test('pause requested, then paused', async ($, on) => {
@@ -235,14 +233,14 @@ for (const surface of SURFACES) {
       await spawn($)
       await clock.settle()
       const ui = await $.ui.mount(band(surface))
-      await shows(ui, 'pause  requested: the run stops after this item')
+      await shows(ui, 'pauses after this item')
 
       world.status = { pause_requested: false, left: 2, max_rounds: 2, items: [item('done', ['[impl]'], 'finish')] }
       await report($)
       await turnEnd($)
 
-      await shows(ui, 'Relay  paused  [#..]  1 done, 2 left')
-      await shows(ui, '/relay:run continues with the next item.')
+      await shows(ui, 'Relay   paused')
+      await shows(ui, 'next    /relay:run continues with the next item')
     })
 
     test('finished, cleared by Dismiss', async ($, on) => {
@@ -255,7 +253,7 @@ for (const surface of SURFACES) {
       await turnEnd($)
       const ui = await $.ui.mount(band(surface))
 
-      await shows(ui, 'Relay  finished  [#]  1 done')
+      await shows(ui, 'Relay   finished')
       await ui.press({ key: 'dismiss' })
       expect(await ui.find({ type: 'Text', text: /Relay/ })).toBeUndefined()
     })
@@ -268,12 +266,12 @@ for (const surface of SURFACES) {
       await turnEnd($, 'aborted')
       const ui = await $.ui.mount(band(surface))
 
-      await shows(ui, 'Relay  interrupted')
-      await shows(ui, `${ID} stopped during review.`)
-      await shows(ui, '/relay:run resumes this item at review.')
+      await shows(ui, 'Relay   interrupted')
+      await shows(ui, 'stopped during review (4 of 7)')
+      await shows(ui, '/relay:run resumes this item at review')
 
       await prompt($, 'agent report', true)
-      await shows(ui, 'Relay  interrupted')
+      await shows(ui, 'Relay   interrupted')
       await prompt($, 'thanks')
       expect(await ui.find({ type: 'Text', text: /Relay/ })).toBeUndefined()
     })
