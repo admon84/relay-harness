@@ -56,7 +56,7 @@ Relay chooses the recommended option for every open question. A vague item gives
 
 For a run without you at the keyboard, run this command in the project root:
 
-```powershell
+```sh
 claude -p "/relay:run --max 10" --permission-mode auto --permission-prompts none --max-budget-usd 20
 ```
 

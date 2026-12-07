@@ -4,36 +4,27 @@ Relay is a Claude Code plugin. It turns a Markdown queue of work items into a br
 
 Use Relay to work through a list of small changes without a prompt for each step.
 
+> **Warning:** Relay runs agents that change code and commit without asking you first. Use it only in a git repository with a clean working tree.
+
+## Requirements
+
+- Claude Code with support for plugins and hooks modules (a hooks module is plugin code that runs inside Claude Code). Version 2.1.337 is the tested version.
+- Python 3.10 or later, as `python3` or `python` on the path.
+- git. On Windows, install Git for Windows, because Relay runs its commands in the Bash tool.
+
+Relay is tested on Windows 11. It is not tested on macOS or Linux.
+
 ## Install
 
-There are two ways to use Relay. Both give the same commands.
+Add the GitHub repository as a marketplace, then install the plugin.
 
-To load Relay for one session, start Claude Code with the plugin folder. Claude Code reads the folder again at each start, so edits apply at the next start.
-
-```powershell
-claude --plugin-dir <path to the Relay repository>
+```sh
+claude plugin marketplace add admon84/relay-harness
 ```
 
-To install Relay, add this repository as a marketplace, then install the plugin.
-
-```powershell
-claude plugin marketplace add <path to the Relay repository>
-claude plugin install relay@relay-local
+```sh
+claude plugin install relay@relay-harness
 ```
-
-A marketplace that is a local folder runs the plugin from that folder, not from a copy. After an edit, run `/reload-plugins` or restart Claude Code. `claude plugin list` shows the folder on its `Read from:` line.
-
-If the plugin has no `Read from:` line, Claude Code runs a copy. To update the copy, take these steps:
-
-1. Raise `version` in `.claude-plugin/plugin.json`.
-2. Update the marketplace, then the plugin:
-
-```powershell
-claude plugin marketplace update relay-local
-claude plugin update relay@relay-local
-```
-
-3. Restart Claude Code. The update applies only after a restart.
 
 ## Use
 
@@ -48,28 +39,60 @@ Each item goes through brief, plan, implementation, review, quality review, a ma
 
 ## Status panel
 
-During `/relay:run`, a band above the prompt shows the queue progress, the stages of the current item, and the running agent. After the run, it shows a summary until you press Dismiss or send a prompt. The panel only reads: it calls `python` for `relay_state.py status` every 5 seconds, and it changes nothing in the run. It needs a Claude Code version that supports hooks modules. The design is in `docs/status-panel-design.md`.
+During `/relay:run`, a band above the prompt shows the queue progress, the stages of the current item, and the running agent. After the run, it shows a summary until you press Dismiss or send a prompt. The panel only reads: it runs `relay_state.py status` with Python every 5 seconds, and it changes nothing in the run. The design is in `docs/status-panel-design.md`.
 
 ## More
 
 - `docs/usage.md` explains the queue, the commands, and what to do after a run.
 - `examples/QUEUE.md` is an example queue file.
 
+## Develop Relay
+
+To load Relay for one session, start Claude Code with the plugin folder. Claude Code reads the folder again at each start, so edits apply at the next start.
+
+```sh
+claude --plugin-dir <path to the Relay repository>
+```
+
+To install Relay from a local folder, add the folder as a marketplace, then install the plugin. If you added the GitHub marketplace, first remove it, because both marketplaces have the name `relay-harness`.
+
+```sh
+claude plugin marketplace add <path to the Relay repository>
+```
+
+```sh
+claude plugin install relay@relay-harness
+```
+
+A marketplace that is a local folder runs the plugin from that folder, not from a copy. After an edit, run `/reload-plugins` or restart Claude Code. `claude plugin list` shows the folder on its `Read from:` line.
+
+If the plugin has no `Read from:` line, Claude Code runs a copy. To update the copy, take these steps:
+
+1. Raise `version` in `.claude-plugin/plugin.json`.
+2. Update the marketplace, then the plugin:
+
+```sh
+claude plugin marketplace update relay-harness
+claude plugin update relay@relay-harness
+```
+
+3. Restart Claude Code. The update applies only after a restart.
+
 ## Test
 
-```powershell
+```sh
 python -m unittest discover -s scripts/tests
 ```
 
 To check the plugin and marketplace manifests, the skills, and the agents, run this command in the repository root. The command needs the path, so keep the `.` at the end.
 
-```powershell
+```sh
 claude plugin validate .
 ```
 
 To test the status panel, run this command in the repository root:
 
-```powershell
+```sh
 claude plugin test .
 ```
 
@@ -81,6 +104,7 @@ To check the TypeScript types, first start `claude --plugin-dir .` once in this 
 - `types/` declares the values that the status panel keeps for a session.
 - `skills/` holds the `add`, `run`, `status`, `clean`, `pause`, `decision-policy`, and `quality-rubric` skills. The quality rubric is the one definition of the code quality bar. The plan writer, the implementer, and the quality reviewer preload it.
 - `agents/` holds the stage agents.
+- `bin/relay-script` runs the two scripts with `python3` or `python`. The skills call it.
 - `scripts/relay_queue.py` is the only code that writes `QUEUE.md`.
 - `scripts/relay_state.py` holds the stage order, the review and quality loops, the dry run, the run report, and the `status` output for the panel. It is the only code that writes `state.json`.
 - `templates/` holds the section skeletons for the artifacts.
@@ -88,4 +112,21 @@ To check the TypeScript types, first start `claude --plugin-dir .` once in this 
 
 ## Status
 
-Phases 1 and 2 are written and ran on a test repository. See `docs/changelog.md` for what the phase 2 tests covered.
+These parts ran on a scratch repository with a real model:
+
+- the brief, plan, implementation, review, and manual test guide stages
+- one fix round after a failed review
+- a blocked item with a question for the user
+- `--dry-run`, `--stop-after`, and the resume of a stopped item
+
+These parts are not tested on a real item:
+
+- the quality review and retro stages
+- two failed fix rounds, and the retry of a blocked item
+- a crash in the middle of a stage
+- `/relay:clean` and `/relay:pause`
+- the current layout of the status panel, in a terminal or in Claude Desktop
+- the install from GitHub
+- macOS and Linux
+
+`docs/changelog.md` records what each test covered.
