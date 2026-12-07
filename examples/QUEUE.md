@@ -20,6 +20,8 @@ Items run from top to bottom. Put an item after the items that it needs.
 
 ## Done
 
-Move an item here after you test it by hand. Relay does not read this section.
+Relay marks a finished item `[x]` where it stands. After you test the items, run
+`/relay:clean`. It moves every `[x]` item, from anywhere in this file, to
+`.relay/queue-archive.md`. New items are added above this heading.
 
 - [x] Rename "Workspace" to "Project" in the UI  <!-- id: 2026-12-01-rename-workspace -->

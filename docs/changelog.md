@@ -2,6 +2,12 @@
 
 Record each change to a prompt, and why. Start each entry with the date.
 
+## 2026-12-06 (clean)
+
+- Added `/relay:clean` and `relay_queue.py clean`. It removes every `[x]` item from `QUEUE.md`, wherever it is in the file, and appends the items to `.relay/queue-archive.md`. The archive is written first, so a crash can duplicate an item but not lose one. `/relay:status` suggests the command when more than 20 items are done. Raised the plugin version to 0.3.0.
+- The run skill never reads `QUEUE.md` itself. It reads one item from `relay_queue.py next`. The token cost of a long queue therefore falls on `/relay:status`, which prints every item. A cheaper status output is a possible later change.
+- `/relay:clean` is covered by unit tests only.
+
 ## 2026-12-06 (retry, usage guide)
 
 - Fixed the retry of a blocked item. An item that used up its fix rounds stayed blocked forever, because its state still held the failed reviews. The user answer in `blocked.md` also never reached the agents. Now `relay_state.py retry` moves `blocked.md` to `blocked.previous.md`, resets the review count, and restarts the item at the implementation stage. The `decision-policy` skill tells every agent to read `blocked.previous.md`. The run skill now rewrites `00-request.md` each time it picks an item, so that edits to the item text count.

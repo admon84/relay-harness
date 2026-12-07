@@ -19,6 +19,7 @@ from datetime import date
 from pathlib import Path
 
 DEFAULT_QUEUE_FILE = "QUEUE.md"
+DEFAULT_ARCHIVE_FILE = Path(".relay") / "queue-archive.md"
 NEW_FILE_HEADER = "# Queue\n\n"
 DETAIL_INDENT = " " * 6
 SLUG_WORDS = 5
@@ -220,6 +221,33 @@ def add_item(text: str, body: str) -> str:
     return "".join(lines[:index] + new_lines + lines[index:])
 
 
+def clean_done(text: str) -> tuple[str, list[str]]:
+    """Remove every done item, with its detail lines, from anywhere in the file.
+
+    Returns the new text and the removed blocks, each as the original text of
+    the item. Text that is not an item stays, including a Done heading.
+    """
+    lines = split_lines(text)
+    removed_indexes: set[int] = set()
+    blocks: list[str] = []
+    for item in parse_items(lines):
+        if item.mark != "x":
+            continue
+        removed_indexes.update(range(item.first, item.end))
+        blocks.append("".join(lines[item.first : item.end]))
+        after_is_blank = item.end < len(lines) and not lines[item.end].strip()
+        before_is_blank = item.first > 0 and not lines[item.first - 1].strip()
+        if before_is_blank and after_is_blank:
+            removed_indexes.add(item.end)  # do not leave two blank lines in a row
+    kept = [line for index, line in enumerate(lines) if index not in removed_indexes]
+    return "".join(kept), blocks
+
+
+def format_archive_entry(blocks: list[str], today: date) -> str:
+    body = "".join(block if block.endswith("\n") else block + "\n" for block in blocks)
+    return f"## Cleaned {today.isoformat()}\n\n{body}\n"
+
+
 def read_queue(path: Path) -> str:
     if not path.exists():
         return ""
@@ -260,7 +288,26 @@ def build_parser() -> argparse.ArgumentParser:
         "text",
         help="first line is the title, other lines are details; use - to read standard input",
     )
+    clean = commands.add_parser("clean", help="move done items out of the queue into an archive file")
+    clean.add_argument(
+        "--archive",
+        type=Path,
+        help=f"archive file (default: {DEFAULT_ARCHIVE_FILE} next to the queue file)",
+    )
     return parser
+
+
+def _clean(args: argparse.Namespace, text: str) -> None:
+    new_text, blocks = clean_done(text)
+    if not blocks:
+        _print_json({"removed": 0, "archive": None})
+        return
+    archive = args.archive or args.file.resolve().parent / DEFAULT_ARCHIVE_FILE
+    entry = format_archive_entry(blocks, date.today())
+    # Archive first: a crash between the two writes then duplicates items and loses none.
+    write_text(archive, read_queue(archive) + entry)
+    write_text(args.file, new_text)
+    _print_json({"removed": len(blocks), "archive": str(archive)})
 
 
 def run(args: argparse.Namespace) -> None:
@@ -281,6 +328,8 @@ def run(args: argparse.Namespace) -> None:
     elif args.command == "add":
         body = sys.stdin.read() if args.text == "-" else args.text
         write_text(args.file, add_item(text, body))
+    elif args.command == "clean":
+        _clean(args, text)
 
 
 def main(argv: list[str] | None = None) -> int:

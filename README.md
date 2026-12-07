@@ -45,7 +45,7 @@ python -m unittest discover -s scripts/tests
 
 ## Layout
 
-- `skills/` holds the `add`, `run`, `status`, and `decision-policy` skills.
+- `skills/` holds the `add`, `run`, `status`, `clean`, and `decision-policy` skills.
 - `agents/` holds the stage agents.
 - `scripts/relay_queue.py` is the only code that writes `QUEUE.md`.
 - `scripts/relay_state.py` holds the stage order, the review loop, the dry run, and the run report. It is the only code that writes `state.json`.

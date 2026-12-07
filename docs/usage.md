@@ -50,6 +50,7 @@ Relay chooses the recommended option for every open question. A vague item gives
 | `/relay:run --dry-run` | Print the stages and models. Change nothing. |
 | `/relay:run --stop-after plan` | Stop each item after the brief and plan, so that you can read them first. Use `brief` or `impl` for other stop points. |
 | `/relay:status` | Show the queue and the next stage of each item. |
+| `/relay:clean` | Move all done items out of `QUEUE.md` into `.relay/queue-archive.md`. |
 
 For a run without you at the keyboard, run this command in the project root:
 
@@ -84,7 +85,7 @@ If you stop a run, run `/relay:run` again. Each item continues from the last sta
 2. Check out the run branch and test each item with its `05-manual-test.md`.
 3. Read `decisions.md` of each item. It lists every choice that Relay made for you. If a choice is wrong, fix the code or open a new item.
 4. Merge the run branch yourself. To remove one item, run `git revert <commit>`.
-5. Delete the tested items from `QUEUE.md`, or move them to a `## Done` section.
+5. Leave the tested items in `QUEUE.md` for now. When the queue gets long, run `/relay:clean`. It moves every done item, with its details, to `.relay/queue-archive.md`. Relay never reads the archive, and the files in `.relay/items/` stay as they are. `/relay:status` tells you when more than 20 items are done.
 
 To retry a blocked item, take these steps:
 

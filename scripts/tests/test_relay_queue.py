@@ -191,6 +191,43 @@ class AddTests(unittest.TestCase):
             rq.add_item(SAMPLE, "  \n ")
 
 
+class CleanTests(unittest.TestCase):
+    def test_removes_done_items_and_keeps_everything_else(self):
+        new_text, blocks = rq.clean_done(SAMPLE)
+        self.assertEqual([item.status for item in items_of(new_text)], ["queued", "queued", "in_progress", "blocked"])
+        self.assertIn("## Done\n", new_text)
+        self.assertIn("Free text that the script must ignore.", new_text)
+        self.assertEqual(
+            blocks,
+            [
+                "- [x] Add pagination  <!-- id: 2026-12-05-pagination -->\n",
+                "- [x] Old work  <!-- id: 2026-11-01-old-work -->\n",
+            ],
+        )
+
+    def test_removes_detail_lines_with_the_item(self):
+        text = "- [x] Done one\n      detail a\n      detail b\n- [ ] Keep\n"
+        new_text, blocks = rq.clean_done(text)
+        self.assertEqual(new_text, "- [ ] Keep\n")
+        self.assertEqual(blocks, ["- [x] Done one\n      detail a\n      detail b\n"])
+
+    def test_does_not_leave_two_blank_lines_in_a_row(self):
+        text = "- [ ] Keep\n\n- [x] Gone\n\n## Done\n"
+        self.assertEqual(rq.clean_done(text)[0], "- [ ] Keep\n\n## Done\n")
+
+    def test_nothing_done_changes_nothing(self):
+        text = "- [ ] a\n- [!] b\n"
+        self.assertEqual(rq.clean_done(text), (text, []))
+
+    def test_crlf_text_is_kept_as_it_was(self):
+        new_text, _ = rq.clean_done("- [x] a\r\n- [ ] b\r\n")
+        self.assertEqual(new_text, "- [ ] b\r\n")
+
+    def test_archive_entry_has_a_dated_heading_and_the_blocks(self):
+        entry = rq.format_archive_entry(["- [x] a\n", "- [x] b"], TODAY)
+        self.assertEqual(entry, "## Cleaned 2026-12-06\n\n- [x] a\n- [x] b\n\n")
+
+
 class CommandLineTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -224,6 +261,38 @@ class CommandLineTests(unittest.TestCase):
         self.path.unlink()
         self.assertEqual(self.call("add", "First item")[0], 0)
         self.assertEqual(self.path.read_text(encoding="utf-8"), "# Queue\n\n- [ ] First item\n")
+
+    def test_clean_archives_done_items_and_shrinks_the_queue(self):
+        code, out = self.call("clean")
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        self.assertEqual(result["removed"], 2)
+        archive = Path(self.dir.name) / ".relay" / "queue-archive.md"
+        self.assertEqual(Path(result["archive"]), archive.resolve())
+        archived = archive.read_text(encoding="utf-8")
+        self.assertIn("- [x] Add pagination", archived)
+        self.assertIn("- [x] Old work", archived)
+        self.assertNotIn("[x]", self.path.read_text(encoding="utf-8"))
+
+    def test_clean_appends_to_an_existing_archive(self):
+        self.call("clean")
+        self.path.write_text("- [x] Later  <!-- id: later -->\n", encoding="utf-8")
+        self.call("clean")
+        archived = (Path(self.dir.name) / ".relay" / "queue-archive.md").read_text(encoding="utf-8")
+        self.assertEqual(archived.count("## Cleaned"), 2)
+        self.assertIn("- [x] Old work", archived)
+        self.assertIn("- [x] Later", archived)
+
+    def test_clean_with_nothing_done_writes_nothing(self):
+        self.path.write_text("- [ ] a\n", encoding="utf-8")
+        code, out = self.call("clean")
+        self.assertEqual(json.loads(out), {"removed": 0, "archive": None})
+        self.assertFalse((Path(self.dir.name) / ".relay").exists())
+
+    def test_clean_accepts_an_archive_path(self):
+        target = Path(self.dir.name) / "old.md"
+        self.call("clean", "--archive", str(target))
+        self.assertIn("- [x] Old work", target.read_text(encoding="utf-8"))
 
     def test_add_reads_standard_input_when_text_is_a_dash(self):
         stdin = StringIO("Title line\nDetail line\n")
