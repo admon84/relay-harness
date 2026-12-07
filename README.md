@@ -43,6 +43,12 @@ Each item goes through brief, plan, implementation, review, quality review, a ma
 python -m unittest discover -s scripts/tests
 ```
 
+To check the plugin and marketplace manifests, the skills, and the agents, run this command in the repository root. The command needs the path, so keep the `.` at the end.
+
+```powershell
+claude plugin validate .
+```
+
 ## Layout
 
 - `skills/` holds the `add`, `run`, `status`, `clean`, `decision-policy`, and `quality-rubric` skills. The quality rubric is the one definition of the code quality bar. The plan writer, the implementer, and the quality reviewer preload it.
