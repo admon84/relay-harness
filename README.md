@@ -1,24 +1,24 @@
-# Dev Harness
+# Relay
 
-Dev Harness is a Claude Code plugin. It turns a Markdown queue of work items into a brief, an implementation plan, and a commit for each item. Each stage runs in an agent with a fresh context. You test the result by hand.
+Relay is a Claude Code plugin. It turns a Markdown queue of work items into a brief, an implementation plan, and a commit for each item. Each stage runs in an agent with a fresh context. You test the result by hand.
 
-The design is in `C:/repos/docs/dev-harness-plan.md`. This repository holds version 1, phase 1 of that plan.
+The design is in `C:/repos/docs/dev-harness-plan.md`. This repository holds version 1 of that plan (the plan still uses the old working name, Dev Harness).
 
 ## Install for development
 
 From the target repository, start Claude Code with the plugin folder:
 
 ```powershell
-claude --plugin-dir C:\Repos\dev-harness
+claude --plugin-dir <path to the Relay repository>
 ```
 
 ## Use
 
-1. Add an item with `/dev-harness:add <description>`, or edit `QUEUE.md` in the target repository.
-2. Process the queue with `/dev-harness:run`. Options: `--max N` limits the number of items, `--dry-run` prints the stages and models without a model call, and `--stop-after brief|plan|impl` stops each item after that stage so that you can read the artifacts first. The next run continues from the stored stage.
-3. Check the queue with `/dev-harness:status`.
+1. Add an item with `/relay:add <description>`, or edit `QUEUE.md` in the target repository.
+2. Process the queue with `/relay:run`. Options: `--max N` limits the number of items, `--dry-run` prints the stages and models without a model call, and `--stop-after brief|plan|impl` stops each item after that stage so that you can read the artifacts first. The next run continues from the stored stage.
+3. Check the queue with `/relay:status`.
 
-The run creates the branch `harness/run-<date>-<n>` and makes one commit for each finished item. It never pushes. Artifacts for each item are in `.harness/items/<id>/`. The run report is `.harness/runs/<run id>/RUN-REPORT.md`.
+The run creates the branch `relay/run-<date>-<n>` and makes one commit for each finished item. It never pushes. Artifacts for each item are in `.relay/items/<id>/`. The run report is `.relay/runs/<run id>/RUN-REPORT.md`.
 
 Each item goes through brief, plan, implementation, review, and a manual test guide. A failed review sends the item back to the implementer, two fix rounds at most. After that the item is blocked.
 
@@ -32,11 +32,11 @@ python -m unittest discover -s scripts/tests
 
 - `skills/` holds the `add`, `run`, `status`, and `decision-policy` skills.
 - `agents/` holds the stage agents.
-- `scripts/harness_queue.py` is the only code that writes `QUEUE.md`.
-- `scripts/harness_state.py` holds the stage order, the review loop, the dry run, and the run report. It is the only code that writes `state.json`.
+- `scripts/relay_queue.py` is the only code that writes `QUEUE.md`.
+- `scripts/relay_state.py` holds the stage order, the review loop, the dry run, and the run report. It is the only code that writes `state.json`.
 - `templates/` holds the section skeletons for the artifacts.
 - `docs/changelog.md` records each change to a prompt, and why.
 
 ## Status
 
-Phases 1 and 2 are written. Phase 1 ran on a test repository. See `docs/changelog.md` for what the phase 2 tests covered.
+Phases 1 and 2 are written and ran on a test repository. See `docs/changelog.md` for what the phase 2 tests covered.

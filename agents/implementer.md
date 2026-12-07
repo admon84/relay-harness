@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: Implements one Dev Harness item from its implementation plan. Used only by the dev-harness run skill.
+description: Implements one Relay item from its implementation plan. Used only by the relay run skill.
 model: sonnet
 effort: high
 maxTurns: 200
@@ -35,7 +35,7 @@ If the prompt says `Fix round`, the reviewer rejected your work.
 
 - Every step of the plan is done, or a deviation for it is recorded in `03-impl-log.md`.
 - The proof command exits 0, and `03-impl-log.md` shows its output.
-- `git status` shows only the changes for this item. Ignore `QUEUE.md` and the `.harness` folder.
+- `git status` shows only the changes for this item. Ignore `QUEUE.md` and the `.relay` folder.
 
 ## Rules
 

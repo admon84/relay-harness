@@ -1,6 +1,6 @@
 ---
 name: decision-policy
-description: Rules for how a Dev Harness stage agent makes decisions without asking the user. Preloaded by every stage agent.
+description: Rules for how a Relay stage agent makes decisions without asking the user. Preloaded by every stage agent.
 user-invocable: false
 ---
 

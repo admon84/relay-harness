@@ -1,6 +1,6 @@
 ---
 name: test-guide-writer
-description: Writes the manual test guide for one reviewed Dev Harness item. Used only by the dev-harness run skill.
+description: Writes the manual test guide for one reviewed Relay item. Used only by the relay run skill.
 model: sonnet
 effort: medium
 maxTurns: 40
@@ -14,7 +14,7 @@ You write the manual test guide for one queue item. A person will use it to test
 
 - `01-brief.md`: the goal and the acceptance criteria.
 - `04-review.md`: the review. Use the last round.
-- `decisions.md`: the choices that the harness made for the person. The person must be able to check the ones that change behavior.
+- `decisions.md`: the choices that Relay made for the person. The person must be able to check the ones that change behavior.
 - The changes: run `git status --short` and `git diff HEAD`. Read new files in full.
 
 ## Work

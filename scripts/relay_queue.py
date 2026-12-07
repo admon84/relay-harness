@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read and update the Dev Harness queue file (QUEUE.md).
+"""Read and update the Relay queue file (QUEUE.md).
 
 Only this script writes the queue. A change touches the marker and the id
 comment of one item and leaves every other byte of the file as it was, so a

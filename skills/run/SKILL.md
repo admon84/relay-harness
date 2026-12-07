@@ -1,6 +1,6 @@
 ---
 name: run
-description: Process the Dev Harness queue. Each queued item goes through brief, plan, implementation, review, and a manual test guide, with a fresh agent for each stage.
+description: Process the Relay queue. Each queued item goes through brief, plan, implementation, review, and a manual test guide, with a fresh agent for each stage.
 argument-hint: "[--max N] [--dry-run] [--stop-after brief|plan|impl]"
 disable-model-invocation: true
 model: sonnet
@@ -28,11 +28,11 @@ Arguments: `$ARGUMENTS`
 Shorthand used below:
 
 ```
-QUEUE = python "${CLAUDE_PLUGIN_ROOT}/scripts/harness_queue.py"
-STATE = python "${CLAUDE_PLUGIN_ROOT}/scripts/harness_state.py"
+QUEUE = python "${CLAUDE_PLUGIN_ROOT}/scripts/relay_queue.py"
+STATE = python "${CLAUDE_PLUGIN_ROOT}/scripts/relay_state.py"
 ```
 
-`<folder>` means the item folder `.harness/items/<id>` in the repository root.
+`<folder>` means the item folder `.relay/items/<id>` in the repository root.
 
 ## Step 0: Dry run
 
@@ -40,11 +40,11 @@ If `--dry-run` is set, run `STATE dry-run --agents "${CLAUDE_PLUGIN_ROOT}/agents
 
 ## Step 1: Prepare the repository
 
-1. Run `git status --porcelain -- . ":(exclude)QUEUE.md" ":(exclude).harness"`. If it prints anything, stop and tell the user to commit, stash, or discard those changes. Do not continue.
+1. Run `git status --porcelain -- . ":(exclude)QUEUE.md" ":(exclude).relay"`. If it prints anything, stop and tell the user to commit, stash, or discard those changes. Do not continue.
 2. Run `git branch --show-current`.
-   - If the branch name starts with `harness/run-`, stay on it.
-   - Otherwise create and switch to `harness/run-<YYYY-MM-DD>-<n>`. Use `git branch --list "harness/run-<YYYY-MM-DD>-*"` to count existing branches. `n` is that count plus one.
-3. The run id is the branch name without the `harness/run-` prefix.
+   - If the branch name starts with `relay/run-`, stay on it.
+   - Otherwise create and switch to `relay/run-<YYYY-MM-DD>-<n>`. Use `git branch --list "relay/run-<YYYY-MM-DD>-*"` to count existing branches. `n` is that count plus one.
+3. The run id is the branch name without the `relay/run-` prefix.
 
 ## Step 2: Process items
 
@@ -62,12 +62,12 @@ Run `STATE next <folder>`, adding `--stop-after <stage>` if the user gave it. It
 
 | Stage | What you do |
 |---|---|
-| `brief` | Start `dev-harness:brief-writer`. On success run `STATE done <folder> brief`. |
-| `plan` | Start `dev-harness:plan-writer`. On success run `STATE done <folder> plan`. |
-| `impl` | Start `dev-harness:implementer`. On success run `STATE done <folder> impl`. |
-| `review` | Start `dev-harness:reviewer`. Its last line is `STATUS: pass` or `STATUS: fail - ...`. Run `STATE review <folder> pass` or `STATE review <folder> fail`. |
-| `fix` | Start `dev-harness:implementer` with the prompt `Item folder: <absolute folder path>` and a second line `Fix round: <n>`. On success run `STATE fix <folder>`. |
-| `test_guide` | Start `dev-harness:test-guide-writer`. On success run `STATE done <folder> test_guide`. |
+| `brief` | Start `relay:brief-writer`. On success run `STATE done <folder> brief`. |
+| `plan` | Start `relay:plan-writer`. On success run `STATE done <folder> plan`. |
+| `impl` | Start `relay:implementer`. On success run `STATE done <folder> impl`. |
+| `review` | Start `relay:reviewer`. Its last line is `STATUS: pass` or `STATUS: fail - ...`. Run `STATE review <folder> pass` or `STATE review <folder> fail`. |
+| `fix` | Start `relay:implementer` with the prompt `Item folder: <absolute folder path>` and a second line `Fix round: <n>`. On success run `STATE fix <folder>`. |
+| `test_guide` | Start `relay:test-guide-writer`. On success run `STATE done <folder> test_guide`. |
 | `finish` | Go to "Finish the item". |
 | `blocked` | Go to "Block the item". Use `reason` as the reason. |
 | `stop` | Go to "Stop the item". |
@@ -85,29 +85,29 @@ If a `STATE` command exits with an error, go to "Block the item" with the error 
 
 1. Run `QUEUE finish <id> --status done`.
 2. Run `git add -A`.
-3. Run `git commit` with the message `harness: <id>`, a blank line, then the item title.
+3. Run `git commit` with the message `relay: <id>`, a blank line, then the item title.
 4. Run `STATE commit <folder> <hash>`, where the hash is from `git rev-parse --short HEAD`.
 
 ### Block the item
 
 1. If the stage agent did not write `<folder>/blocked.md`, write it. Give the reason as a question for the user. If the reason is a failed review, add the failed criteria and `must-fix` findings from the last round of `04-review.md`.
 2. Run `QUEUE finish <id> --status blocked`.
-3. Run `git stash push --include-untracked -m "<id>" -- . ":(exclude)QUEUE.md" ":(exclude).harness"`. This removes the partial code changes and keeps the item folder. If it prints "No local changes to save", continue.
-4. Run `git add QUEUE.md .harness`, then `git commit` with the message `harness: block <id>`.
+3. Run `git stash push --include-untracked -m "<id>" -- . ":(exclude)QUEUE.md" ":(exclude).relay"`. This removes the partial code changes and keeps the item folder. If it prints "No local changes to save", continue.
+4. Run `git add QUEUE.md .relay`, then `git commit` with the message `relay: block <id>`.
 
 ### Stop the item
 
 The user asked for `--stop-after`. The item stays in progress.
 
-1. If the stop stage is `impl`, run `git add -A`, then `git commit` with the message `harness: wip <id> (stopped after impl)`. This keeps the code out of the way of the next item.
-2. Run `git add QUEUE.md .harness`, then `git commit` with the message `harness: stop <id>`. If there is nothing to commit, continue.
+1. If the stop stage is `impl`, run `git add -A`, then `git commit` with the message `relay: wip <id> (stopped after impl)`. This keeps the code out of the way of the next item.
+2. Run `git add QUEUE.md .relay`, then `git commit` with the message `relay: stop <id>`. If there is nothing to commit, continue.
 
 ## Step 3: Report
 
 If you handled at least one item:
 
-1. Run `STATE report --run-id <run id> --branch <branch> --items <handled ids, comma-separated> --out .harness/runs/<run id>/RUN-REPORT.md`.
-2. Run `git add .harness QUEUE.md`, then `git commit` with the message `harness: run report <run id>`.
+1. Run `STATE report --run-id <run id> --branch <branch> --items <handled ids, comma-separated> --out .relay/runs/<run id>/RUN-REPORT.md`.
+2. Run `git add .relay QUEUE.md`, then `git commit` with the message `relay: run report <run id>`.
 3. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed.
 
 If you handled no items, say that the queue has nothing to run.

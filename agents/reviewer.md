@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Reviews one Dev Harness item against its brief and plan, with fresh eyes and a skeptical stance. Used only by the dev-harness run skill.
+description: Reviews one Relay item against its brief and plan, with fresh eyes and a skeptical stance. Used only by the relay run skill.
 model: opus
 effort: high
 maxTurns: 80

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Track the stage of each Dev Harness item and build the dry run and the run report.
+"""Track the stage of each Relay item and build the dry run and the run report.
 
 The orchestrator asks `next` which stage comes next and reports each result back
 with `done`, `review`, `fix`, and `commit`. The stage order, the review loop, and
@@ -14,10 +14,10 @@ import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-import harness_queue as hq
+import relay_queue as rq
 
 STATE_FILE = "state.json"
-ITEMS_DIR = Path(".harness") / "items"
+ITEMS_DIR = Path(".relay") / "items"
 MAX_FIX_ROUNDS = 2
 PRE_REVIEW_STAGES = ("brief", "plan", "impl")
 STAGES = ("brief", "plan", "impl", "review", "test_guide")
@@ -145,7 +145,7 @@ def read_state(folder: Path) -> ItemState:
 
 
 def write_state(folder: Path, state: ItemState) -> None:
-    hq.write_text(folder / STATE_FILE, json.dumps(state.to_json(), indent=2) + "\n")
+    rq.write_text(folder / STATE_FILE, json.dumps(state.to_json(), indent=2) + "\n")
 
 
 def parse_agent_settings(agent_text: str) -> tuple[str, str]:
@@ -162,7 +162,7 @@ def load_agent_settings(agents_dir: Path) -> dict[str, tuple[str, str]]:
     }
 
 
-def render_dry_run(entries: list[tuple[hq.Item, ItemState]], settings: dict[str, tuple[str, str]]) -> str:
+def render_dry_run(entries: list[tuple[rq.Item, ItemState]], settings: dict[str, tuple[str, str]]) -> str:
     if not entries:
         return "Nothing to run: no queued or in-progress items.\n"
     lines = []
@@ -205,7 +205,7 @@ def _read_blocked_note(folder: Path) -> list[str]:
     return lines[:BLOCKED_NOTE_MAX_LINES]
 
 
-def collect_report_row(item: hq.Item, items_dir: Path) -> ReportRow:
+def collect_report_row(item: rq.Item, items_dir: Path) -> ReportRow:
     folder = items_dir / (item.id or "")
     state = read_state(folder)
     outcome = {"done": "done", "blocked": "blocked"}.get(item.status, "stopped")
@@ -227,7 +227,7 @@ def render_report(run_id: str, branch: str, rows: list[ReportRow]) -> str:
     lines += ["## Items", ""]
     lines += ["| Item | Outcome | Commit | Reviews | Fix rounds | Decisions | Manual test |", "|---|---|---|---|---|---|---|"]
     for row in rows:
-        manual = f"`.harness/items/{row.id}/05-manual-test.md`" if row.has_manual_test else "-"
+        manual = f"`.relay/items/{row.id}/05-manual-test.md`" if row.has_manual_test else "-"
         commit = f"`{row.commit}`" if row.commit else "-"
         lines.append(
             f"| {row.id}: {row.title} | {row.outcome} | {commit} | {row.reviews} | {row.fix_rounds} | {row.decisions} | {manual} |"
@@ -240,12 +240,12 @@ def render_report(run_id: str, branch: str, rows: list[ReportRow]) -> str:
     stopped = [row for row in rows if row.outcome == "stopped"]
     if stopped:
         lines += ["", "## Stopped early", ""]
-        lines += [f"- {row.id}: run `/dev-harness:run` again to continue." for row in stopped]
+        lines += [f"- {row.id}: run `/relay:run` again to continue." for row in stopped]
     return "\n".join(lines) + "\n"
 
 
-def _items_by_id(queue_file: Path) -> dict[str, hq.Item]:
-    items = hq.parse_items(hq.split_lines(hq.read_queue(queue_file)))
+def _items_by_id(queue_file: Path) -> dict[str, rq.Item]:
+    items = rq.parse_items(rq.split_lines(rq.read_queue(queue_file)))
     return {item.id: item for item in items if item.id}
 
 
@@ -258,7 +258,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     def add_folder(command: argparse.ArgumentParser) -> None:
-        command.add_argument("folder", type=Path, help="the item folder, .harness/items/<id>")
+        command.add_argument("folder", type=Path, help="the item folder, .relay/items/<id>")
 
     next_command = commands.add_parser("next", help="print the next stage as JSON")
     add_folder(next_command)
@@ -278,10 +278,10 @@ def build_parser() -> argparse.ArgumentParser:
     add_folder(show)
 
     dry_run = commands.add_parser("dry-run", help="print the stages and models that a run would use")
-    dry_run.add_argument("--queue", type=Path, default=Path(hq.DEFAULT_QUEUE_FILE))
+    dry_run.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
     dry_run.add_argument("--agents", type=Path, required=True, help="the plugin agents folder")
     report = commands.add_parser("report", help="write RUN-REPORT.md")
-    report.add_argument("--queue", type=Path, default=Path(hq.DEFAULT_QUEUE_FILE))
+    report.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
     report.add_argument("--run-id", required=True)
     report.add_argument("--branch", required=True)
     report.add_argument("--items", required=True, help="comma-separated item ids of this run")
@@ -291,7 +291,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def run(args: argparse.Namespace) -> None:
     if args.command == "dry-run":
-        items = hq.parse_items(hq.split_lines(hq.read_queue(args.queue)))
+        items = rq.parse_items(rq.split_lines(rq.read_queue(args.queue)))
         items_dir = args.queue.resolve().parent / ITEMS_DIR
         pending = sorted(
             (item for item in items if item.mark in (" ", "~")), key=lambda item: item.mark != "~"
@@ -306,7 +306,7 @@ def run(args: argparse.Namespace) -> None:
             raise StateError(f"no queue item has the id {', '.join(missing)}")
         items_dir = args.queue.resolve().parent / ITEMS_DIR
         rows = [collect_report_row(by_id[item_id], items_dir) for item_id in ids]
-        hq.write_text(args.out, render_report(args.run_id, args.branch, rows))
+        rq.write_text(args.out, render_report(args.run_id, args.branch, rows))
     else:
         run_item_command(args)
 
@@ -334,8 +334,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         run(args)
-    except (StateError, hq.QueueError) as error:
-        print(f"harness_state.py: {error}", file=sys.stderr)
+    except (StateError, rq.QueueError) as error:
+        print(f"relay_state.py: {error}", file=sys.stderr)
         return 1
     return 0
 

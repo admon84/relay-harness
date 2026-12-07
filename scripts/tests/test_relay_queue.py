@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import harness_queue as hq  # noqa: E402
+import relay_queue as rq  # noqa: E402
 
 TODAY = date(2026, 12, 6)
 
@@ -35,7 +35,7 @@ SAMPLE = (
 
 
 def items_of(text):
-    return hq.parse_items(hq.split_lines(text))
+    return rq.parse_items(rq.split_lines(text))
 
 
 class ParseTests(unittest.TestCase):
@@ -72,40 +72,40 @@ class ParseTests(unittest.TestCase):
 
 class NextTests(unittest.TestCase):
     def test_in_progress_item_comes_before_queued_item(self):
-        item = hq.next_item(items_of(SAMPLE))
+        item = rq.next_item(items_of(SAMPLE))
         self.assertEqual(item.id, "2026-12-06-rename-workspace")
 
     def test_first_queued_item_when_nothing_is_in_progress(self):
         text = SAMPLE.replace("- [~]", "- [x]")
-        self.assertEqual(hq.next_item(items_of(text)).line, 5)
+        self.assertEqual(rq.next_item(items_of(text)).line, 5)
 
     def test_skipped_ids_are_passed_over(self):
         skip = frozenset({"2026-12-06-rename-workspace"})
-        self.assertEqual(hq.next_item(items_of(SAMPLE), skip).line, 5)
+        self.assertEqual(rq.next_item(items_of(SAMPLE), skip).line, 5)
 
     def test_none_when_nothing_is_left(self):
-        self.assertIsNone(hq.next_item(items_of("- [x] a\n- [!] b\n")))
+        self.assertIsNone(rq.next_item(items_of("- [x] a\n- [!] b\n")))
 
 
 class SlugTests(unittest.TestCase):
     def test_slug_keeps_first_words_in_ascii(self):
-        self.assertEqual(hq.make_slug("Fix: the export button ignores the date filter"), "fix-the-export-button-ignores")
+        self.assertEqual(rq.make_slug("Fix: the export button ignores the date filter"), "fix-the-export-button-ignores")
 
     def test_slug_drops_non_ascii_and_falls_back(self):
-        self.assertEqual(hq.make_slug("Café menu"), "cafe-menu")
-        self.assertEqual(hq.make_slug("✓✓"), "item")
+        self.assertEqual(rq.make_slug("Café menu"), "cafe-menu")
+        self.assertEqual(rq.make_slug("✓✓"), "item")
 
     def test_duplicate_ids_get_a_counter(self):
         taken = {"2026-12-06-dark-mode", "2026-12-06-dark-mode-2"}
-        self.assertEqual(hq.make_item_id("Dark mode", TODAY, taken), "2026-12-06-dark-mode-3")
+        self.assertEqual(rq.make_item_id("Dark mode", TODAY, taken), "2026-12-06-dark-mode-3")
 
 
 class StartTests(unittest.TestCase):
     def test_start_sets_marker_and_id_and_changes_only_that_line(self):
-        new_text, item = hq.start_item(SAMPLE, 5, TODAY)
+        new_text, item = rq.start_item(SAMPLE, 5, TODAY)
         self.assertEqual(item.status, "in_progress")
         self.assertEqual(item.id, "2026-12-06-add-a-dark-mode-toggle")
-        old_lines, new_lines = hq.split_lines(SAMPLE), hq.split_lines(new_text)
+        old_lines, new_lines = rq.split_lines(SAMPLE), rq.split_lines(new_text)
         changed = [i for i, (a, b) in enumerate(zip(old_lines, new_lines)) if a != b]
         self.assertEqual(changed, [4])
         self.assertEqual(len(old_lines), len(new_lines))
@@ -115,55 +115,55 @@ class StartTests(unittest.TestCase):
         )
 
     def test_start_on_in_progress_item_is_a_no_op(self):
-        new_text, item = hq.start_item(SAMPLE, 10, TODAY)
+        new_text, item = rq.start_item(SAMPLE, 10, TODAY)
         self.assertEqual(new_text, SAMPLE)
         self.assertEqual(item.id, "2026-12-06-rename-workspace")
 
     def test_start_rejects_done_and_unknown_lines(self):
-        with self.assertRaises(hq.QueueError):
-            hq.start_item(SAMPLE, 11, TODAY)
-        with self.assertRaises(hq.QueueError):
-            hq.start_item(SAMPLE, 3, TODAY)
+        with self.assertRaises(rq.QueueError):
+            rq.start_item(SAMPLE, 11, TODAY)
+        with self.assertRaises(rq.QueueError):
+            rq.start_item(SAMPLE, 3, TODAY)
 
     def test_retried_blocked_item_keeps_its_id_and_drops_the_blocked_note(self):
         retried = SAMPLE.replace("- [!]", "- [ ]")
-        new_text, item = hq.start_item(retried, 12, TODAY)
+        new_text, item = rq.start_item(retried, 12, TODAY)
         self.assertEqual(item.id, "2026-12-05-stripe")
         self.assertIn("- [~] Connect billing  <!-- id: 2026-12-05-stripe -->\n", new_text)
 
     def test_start_keeps_crlf_endings(self):
         text = "- [ ] One\r\n- [ ] Two\r\n"
-        new_text, _ = hq.start_item(text, 2, TODAY)
+        new_text, _ = rq.start_item(text, 2, TODAY)
         self.assertEqual(new_text, "- [ ] One\r\n- [~] Two  <!-- id: 2026-12-06-two -->\r\n")
 
 
 class FinishTests(unittest.TestCase):
     def test_finish_done(self):
-        new_text = hq.finish_item(SAMPLE, "2026-12-06-rename-workspace", "done")
+        new_text = rq.finish_item(SAMPLE, "2026-12-06-rename-workspace", "done")
         self.assertIn('- [x] Rename "Workspace" to "Project"  <!-- id: 2026-12-06-rename-workspace -->\n', new_text)
 
     def test_finish_blocked_adds_the_note(self):
-        new_text = hq.finish_item(SAMPLE, "2026-12-06-rename-workspace", "blocked")
+        new_text = rq.finish_item(SAMPLE, "2026-12-06-rename-workspace", "blocked")
         self.assertIn("<!-- id: 2026-12-06-rename-workspace; see blocked.md -->", new_text)
         self.assertIn("- [!] Rename", new_text)
 
     def test_finish_preserves_all_other_lines(self):
-        new_text = hq.finish_item(SAMPLE, "2026-12-06-rename-workspace", "done")
-        old_lines, new_lines = hq.split_lines(SAMPLE), hq.split_lines(new_text)
+        new_text = rq.finish_item(SAMPLE, "2026-12-06-rename-workspace", "done")
+        old_lines, new_lines = rq.split_lines(SAMPLE), rq.split_lines(new_text)
         changed = [i for i, (a, b) in enumerate(zip(old_lines, new_lines)) if a != b]
         self.assertEqual(changed, [9])
 
     def test_finish_rejects_unknown_id_and_item_not_in_progress(self):
-        with self.assertRaises(hq.QueueError):
-            hq.finish_item(SAMPLE, "missing", "done")
-        with self.assertRaises(hq.QueueError):
-            hq.finish_item(SAMPLE, "2026-12-05-pagination", "done")
+        with self.assertRaises(rq.QueueError):
+            rq.finish_item(SAMPLE, "missing", "done")
+        with self.assertRaises(rq.QueueError):
+            rq.finish_item(SAMPLE, "2026-12-05-pagination", "done")
 
 
 class AddTests(unittest.TestCase):
     def test_add_goes_after_the_last_item_above_done(self):
-        new_text = hq.add_item(SAMPLE, "New thing\nwith a detail")
-        lines = hq.split_lines(new_text)
+        new_text = rq.add_item(SAMPLE, "New thing\nwith a detail")
+        lines = rq.split_lines(new_text)
         index = lines.index("- [ ] New thing\n")
         self.assertEqual(lines[index - 1], "- [!] Connect billing  <!-- id: 2026-12-05-stripe; see blocked.md -->\n")
         self.assertEqual(lines[index + 1], "      with a detail\n")
@@ -171,24 +171,24 @@ class AddTests(unittest.TestCase):
         self.assertEqual(lines[index + 3], "## Done\n")
 
     def test_add_to_a_file_without_a_trailing_newline(self):
-        self.assertEqual(hq.add_item("- [ ] One", "Two"), "- [ ] One\n- [ ] Two\n")
+        self.assertEqual(rq.add_item("- [ ] One", "Two"), "- [ ] One\n- [ ] Two\n")
 
     def test_add_to_empty_text_creates_the_header(self):
-        self.assertEqual(hq.add_item("", "Two"), "# Queue\n\n- [ ] Two\n")
+        self.assertEqual(rq.add_item("", "Two"), "# Queue\n\n- [ ] Two\n")
 
     def test_add_before_a_done_heading_when_no_items_are_above_it(self):
         text = "# Queue\n\n## Done\n\n- [x] Old  <!-- id: a -->\n"
         self.assertEqual(
-            hq.add_item(text, "New"),
+            rq.add_item(text, "New"),
             "# Queue\n\n- [ ] New\n\n## Done\n\n- [x] Old  <!-- id: a -->\n",
         )
 
     def test_add_follows_crlf_endings(self):
-        self.assertEqual(hq.add_item("- [ ] One\r\n", "Two"), "- [ ] One\r\n- [ ] Two\r\n")
+        self.assertEqual(rq.add_item("- [ ] One\r\n", "Two"), "- [ ] One\r\n- [ ] Two\r\n")
 
     def test_add_rejects_empty_text(self):
-        with self.assertRaises(hq.QueueError):
-            hq.add_item(SAMPLE, "  \n ")
+        with self.assertRaises(rq.QueueError):
+            rq.add_item(SAMPLE, "  \n ")
 
 
 class CommandLineTests(unittest.TestCase):
@@ -201,7 +201,7 @@ class CommandLineTests(unittest.TestCase):
     def call(self, *args):
         out = StringIO()
         with redirect_stdout(out):
-            code = hq.main(["--file", str(self.path), *args])
+            code = rq.main(["--file", str(self.path), *args])
         return code, out.getvalue()
 
     def test_list_prints_json(self):

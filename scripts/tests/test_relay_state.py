@@ -8,8 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import harness_queue as hq  # noqa: E402
-import harness_state as hs  # noqa: E402
+import relay_queue as rq  # noqa: E402
+import relay_state as hs  # noqa: E402
 
 AFTER_IMPL = hs.ItemState(completed=("brief", "plan", "impl"))
 
@@ -98,7 +98,7 @@ class StateFileTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
-        self.folder = Path(self.dir.name) / ".harness" / "items" / "a"
+        self.folder = Path(self.dir.name) / ".relay" / "items" / "a"
 
     def test_missing_file_is_a_fresh_state(self):
         self.assertEqual(hs.read_state(self.folder), hs.ItemState())
@@ -127,7 +127,7 @@ class AgentSettingsTests(unittest.TestCase):
 
 def make_item(mark=" ", item_id=None, title="Do a thing"):
     text = f"- [{mark}] {title}" + (f"  <!-- id: {item_id} -->" if item_id else "") + "\n"
-    return hq.parse_items(hq.split_lines(text))[0]
+    return rq.parse_items(rq.split_lines(text))[0]
 
 
 class DryRunTests(unittest.TestCase):
@@ -156,11 +156,11 @@ class ReportTests(unittest.TestCase):
             hs.ReportRow("b", "Add b", "blocked", None, 3, 2, 1, False, ["Which scope?", "Option A"]),
             hs.ReportRow("c", "Add c", "stopped", None, 0, 0, 0, False),
         ]
-        text = hs.render_report("2026-12-06-1", "harness/run-2026-12-06-1", rows)
-        self.assertIn("| a: Add a | done | `abc1234` | 2 | 1 | 3 | `.harness/items/a/05-manual-test.md` |", text)
+        text = hs.render_report("2026-12-06-1", "relay/run-2026-12-06-1", rows)
+        self.assertIn("| a: Add a | done | `abc1234` | 2 | 1 | 3 | `.relay/items/a/05-manual-test.md` |", text)
         self.assertIn("## Blocked: b", text)
         self.assertIn("> Which scope?", text)
-        self.assertIn("- c: run `/dev-harness:run` again to continue.", text)
+        self.assertIn("- c: run `/relay:run` again to continue.", text)
 
     def test_report_without_problems_has_no_extra_sections(self):
         text = hs.render_report("r", "b", [hs.ReportRow("a", "A", "done", "x", 1, 0, 0, True)])
@@ -173,7 +173,7 @@ class CommandLineTests(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.root = Path(self.dir.name)
-        self.folder = self.root / ".harness" / "items" / "2026-12-06-a"
+        self.folder = self.root / ".relay" / "items" / "2026-12-06-a"
         self.queue = self.root / "QUEUE.md"
         self.queue.write_text(
             "- [~] A  <!-- id: 2026-12-06-a -->\n- [ ] B\n", encoding="utf-8"
@@ -221,12 +221,12 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertLess(out.index("2026-12-06-a"), out.index("(new)"))  # in-progress first
         self.assertEqual(self.queue.read_bytes(), before)
-        self.assertFalse((self.root / ".harness" / "items" / "2026-12-06-a" / hs.STATE_FILE).exists())
+        self.assertFalse((self.root / ".relay" / "items" / "2026-12-06-a" / hs.STATE_FILE).exists())
 
     def test_report_writes_the_file(self):
-        out_path = self.root / ".harness" / "runs" / "r" / "RUN-REPORT.md"
+        out_path = self.root / ".relay" / "runs" / "r" / "RUN-REPORT.md"
         code, _, _ = self.call(
-            "report", "--queue", str(self.queue), "--run-id", "r", "--branch", "harness/run-r",
+            "report", "--queue", str(self.queue), "--run-id", "r", "--branch", "relay/run-r",
             "--items", "2026-12-06-a", "--out", str(out_path),
         )
         self.assertEqual(code, 0)

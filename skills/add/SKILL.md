@@ -1,6 +1,6 @@
 ---
 name: add
-description: Add a work item to the Dev Harness queue (QUEUE.md) in the current repository.
+description: Add a work item to the Relay queue (QUEUE.md) in the current repository.
 argument-hint: <description of the work>
 allowed-tools: Bash(python *)
 ---
@@ -16,7 +16,7 @@ $ARGUMENTS
 3. Run the command below in the repository root. Pass the text on standard input with `-`, so that quotes in the text cannot break the command.
 
 ```
-python "${CLAUDE_PLUGIN_ROOT}/scripts/harness_queue.py" add -
+python "${CLAUDE_PLUGIN_ROOT}/scripts/relay_queue.py" add -
 ```
 
 4. Reply with the title that you added. Do not edit `QUEUE.md` yourself. Only the script writes the queue.
