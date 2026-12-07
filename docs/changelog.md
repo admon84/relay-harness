@@ -10,7 +10,7 @@ Record each change to a prompt, and why. Start each entry with the date.
 - `relay_queue.py` retries a file replace, because Windows refuses it while the panel reads the file. Raised the plugin version to 0.6.0.
 - Covered by unit tests, mod tests, and two headless runs on a scratch repository (`--stop-after brief`, then `--stop-after plan`). The panel loaded in the second run. The drawing was not seen in a terminal or in Desktop, and no full item ran.
 - After the first real use, the header no longer says `0 of 3 ended`. It reads `3 items to run`, and later gives counts such as `1 done, 2 left`.
-- Replaced the panel layout, which was too busy. It is now a grid of dim labels and bright values: header, `queue`, `title`, `stage`, and `agent`. Stages are one mark each. The block reason, the item id, and the wide layout are gone.
+- Replaced the panel layout, which was too busy. It is now a grid of dim labels and bright values: header, `queue`, `title`, `stage`, and `agent`. Stages are one mark each. The block reason, the item id, and the wide layout are gone. Raised the plugin version to 0.6.1.
 
 ## 2026-12-07 (UTF-8 streams)
 
