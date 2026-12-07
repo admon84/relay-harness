@@ -45,10 +45,11 @@ If `--dry-run` is set, run `STATE dry-run --agents "${CLAUDE_PLUGIN_ROOT}/agents
    - If the branch name starts with `relay/run-`, stay on it.
    - Otherwise create and switch to `relay/run-<YYYY-MM-DD>-<n>`. Use `git branch --list "relay/run-<YYYY-MM-DD>-*"` to count existing branches. `n` is that count plus one.
 3. The run id is the branch name without the `relay/run-` prefix.
+4. Run `STATE pause --clear`. A pause request from before this run does not apply to it.
 
 ## Step 2: Process items
 
-Keep a list of the ids that you handled in this run. Repeat the steps below until `QUEUE next --skip <handled ids, comma-separated>` prints `null` or the `--max` limit is reached.
+Keep a list of the ids that you handled in this run. Repeat the steps below until `QUEUE next --skip <handled ids, comma-separated>` prints `null`, the `--max` limit is reached, or the user asks for a pause.
 
 1. Run `QUEUE next --skip <handled ids>`. It prints the item as JSON. An item that is already in progress comes first, so a stopped run resumes it.
 2. If the item status is `queued`, run `QUEUE start <line>`. Use the `id` that it returns.
@@ -56,6 +57,7 @@ Keep a list of the ids that you handled in this run. Repeat the steps below unti
 4. If the item status was `queued` and `<folder>` already exists, the user retried a blocked item. Run `STATE retry <folder>`.
 5. Write `<folder>/00-request.md`, and replace it if it exists, so that it holds the current item text. The content is `# <title>`, a blank line, then the details.
 6. Run the stage loop below until it ends the item.
+7. When the item ends (finished, blocked, or stopped), run `STATE pause --clear`. If it prints `"was_requested": true`, the user ran `/relay:pause`. Process no more items, and go to Step 3.
 
 ### Stage loop
 
@@ -110,8 +112,8 @@ The user asked for `--stop-after`. The item stays in progress.
 
 If you handled at least one item:
 
-1. Run `STATE report --run-id <run id> --branch <branch> --items <handled ids, comma-separated> --out .relay/runs/<run id>/RUN-REPORT.md`.
+1. Run `STATE report --run-id <run id> --branch <branch> --items <handled ids, comma-separated> --out .relay/runs/<run id>/RUN-REPORT.md`. Add `--paused` if the run stopped for a pause request.
 2. Run `git add .relay QUEUE.md`, then `git commit` with the message `relay: run report <run id>`.
-3. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. Read the `Quality debt` and `Process proposals` sections of `RUN-REPORT.md`, if they exist. Name the items with quality debt, and give the number of prompt proposals. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed.
+3. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. Read the `Quality debt` and `Process proposals` sections of `RUN-REPORT.md`, if they exist. Name the items with quality debt, and give the number of prompt proposals. If the run paused, say so, and say that `/relay:run` continues with the next item. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed.
 
 If you handled no items, say that the queue has nothing to run.

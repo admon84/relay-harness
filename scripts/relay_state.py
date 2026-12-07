@@ -19,6 +19,7 @@ import relay_queue as rq
 
 STATE_FILE = "state.json"
 ITEMS_DIR = Path(".relay") / "items"
+PAUSE_FILE = Path(".relay") / "PAUSE"
 MAX_FIX_ROUNDS = 2
 PRE_REVIEW_STAGES = ("brief", "plan", "impl")
 POST_REVIEW_STAGES = ("test_guide", "retro")
@@ -220,6 +221,38 @@ def archive_blocked_note(folder: Path) -> None:
     blocked.unlink()
 
 
+def request_pause(flag: Path) -> None:
+    """Ask the active run to stop after its current item. The run checks the flag between items.
+
+    The run commits with `git add -A`, and the flag can appear in the middle of
+    an item, so the flag is listed in `.relay/.gitignore` to keep it out of the
+    item commit.
+    """
+    _ignore_in_folder(flag.parent, flag.name)
+    rq.write_text(flag, "")
+
+
+def _ignore_in_folder(folder: Path, name: str) -> None:
+    gitignore = folder / ".gitignore"
+    text = rq.read_queue(gitignore)
+    if name in text.splitlines():
+        return
+    separator = "" if not text or text.endswith("\n") else "\n"
+    rq.write_text(gitignore, f"{text}{separator}{name}\n")
+
+
+def clear_pause(flag: Path) -> bool:
+    """Remove the pause flag. Return whether a pause was requested.
+
+    The run calls this between items, to take the request, and at its start,
+    so that a request left from an earlier run does not stop it.
+    """
+    if not flag.exists():
+        return False
+    flag.unlink()
+    return True
+
+
 def remaining_stages(state: ItemState) -> list[str]:
     """Stages still to run, for a dry run. A failed review adds fix rounds at run time."""
     remaining = [stage for stage in PRE_REVIEW_STAGES if stage not in state.completed]
@@ -341,8 +374,10 @@ def collect_report_row(item: rq.Item, items_dir: Path) -> ReportRow:
     )
 
 
-def render_report(run_id: str, branch: str, rows: list[ReportRow]) -> str:
+def render_report(run_id: str, branch: str, rows: list[ReportRow], paused: bool = False) -> str:
     lines = [f"# Run report: {run_id}", "", f"Branch: `{branch}`. Nothing was pushed.", ""]
+    if paused:
+        lines += ["The run paused on request. Run `/relay:run` to continue with the next item.", ""]
     lines += ["## Items", ""]
     lines += [
         "| Item | Outcome | Commit | Reviews | Fix rounds | Quality reviews | Refactor rounds | Decisions | Manual test |",
@@ -423,13 +458,21 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--branch", required=True)
     report.add_argument("--items", required=True, help="comma-separated item ids of this run")
     report.add_argument("--out", type=Path, required=True)
+    report.add_argument("--paused", action="store_true", help="the run stopped because a pause was requested")
+    pause = commands.add_parser("pause", help="ask the active run to stop after its current item")
+    pause.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
+    pause.add_argument("--clear", action="store_true", help="remove the request and print whether there was one")
     return parser
+
+
+def _project_root(queue_file: Path) -> Path:
+    return queue_file.resolve().parent
 
 
 def run(args: argparse.Namespace) -> None:
     if args.command == "dry-run":
         items = rq.parse_items(rq.split_lines(rq.read_queue(args.queue)))
-        items_dir = args.queue.resolve().parent / ITEMS_DIR
+        items_dir = _project_root(args.queue) / ITEMS_DIR
         pending = sorted(
             (item for item in items if item.mark in (" ", "~")), key=lambda item: item.mark != "~"
         )
@@ -441,9 +484,16 @@ def run(args: argparse.Namespace) -> None:
         missing = [item_id for item_id in ids if item_id not in by_id]
         if missing:
             raise StateError(f"no queue item has the id {', '.join(missing)}")
-        items_dir = args.queue.resolve().parent / ITEMS_DIR
+        items_dir = _project_root(args.queue) / ITEMS_DIR
         rows = [collect_report_row(by_id[item_id], items_dir) for item_id in ids]
-        rq.write_text(args.out, render_report(args.run_id, args.branch, rows))
+        rq.write_text(args.out, render_report(args.run_id, args.branch, rows, args.paused))
+    elif args.command == "pause":
+        flag = _project_root(args.queue) / PAUSE_FILE
+        if args.clear:
+            _print_json({"was_requested": clear_pause(flag)})
+        else:
+            request_pause(flag)
+            _print_json({"pause_requested": True})
     else:
         run_item_command(args)
 

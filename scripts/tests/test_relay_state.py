@@ -302,6 +302,7 @@ class ReportTests(unittest.TestCase):
         text = hs.render_report("r", "b", [hs.ReportRow("a", "A", "done", "x", reviews=1, has_manual_test=True)])
         for heading in ("## Blocked", "## Stopped", "## Quality debt", "## Process proposals"):
             self.assertNotIn(heading, text)
+        self.assertNotIn("paused", text)
 
     def test_report_lists_quality_debt_and_process_proposals(self):
         rows = [
@@ -425,6 +426,37 @@ class CommandLineTests(unittest.TestCase):
         )
         self.assertEqual(code, 0)
         self.assertIn("2026-12-06-a: A | stopped", out_path.read_text(encoding="utf-8"))
+
+    def test_pause_is_taken_once_by_clear(self):
+        flag = self.root / hs.PAUSE_FILE
+        self.assertEqual(json.loads(self.call("pause", "--queue", str(self.queue))[1]), {"pause_requested": True})
+        self.assertTrue(flag.exists())
+        clear = ("pause", "--queue", str(self.queue), "--clear")
+        self.assertEqual(json.loads(self.call(*clear)[1]), {"was_requested": True})
+        self.assertFalse(flag.exists())
+        self.assertEqual(json.loads(self.call(*clear)[1]), {"was_requested": False})
+
+    def test_pause_twice_is_one_request(self):
+        self.call("pause", "--queue", str(self.queue))
+        self.call("pause", "--queue", str(self.queue))
+        self.assertTrue(hs.clear_pause(self.root / hs.PAUSE_FILE))
+        self.assertFalse(hs.clear_pause(self.root / hs.PAUSE_FILE))
+
+    def test_pause_flag_is_ignored_by_git_once(self):
+        gitignore = self.root / ".relay" / ".gitignore"
+        gitignore.parent.mkdir(parents=True)
+        gitignore.write_text("state.tmp", encoding="utf-8")
+        self.call("pause", "--queue", str(self.queue))
+        self.call("pause", "--queue", str(self.queue))
+        self.assertEqual(gitignore.read_text(encoding="utf-8"), "state.tmp\nPAUSE\n")
+
+    def test_paused_report_says_so(self):
+        out_path = self.root / "RUN-REPORT.md"
+        self.call(
+            "report", "--queue", str(self.queue), "--run-id", "r", "--branch", "b",
+            "--items", "2026-12-06-a", "--out", str(out_path), "--paused",
+        )
+        self.assertIn("The run paused on request.", out_path.read_text(encoding="utf-8"))
 
     def test_report_rejects_an_unknown_id(self):
         code, _, err = self.call(

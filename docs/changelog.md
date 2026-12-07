@@ -2,6 +2,14 @@
 
 Record each change to a prompt, and why. Start each entry with the date.
 
+## 2026-12-06 (pause)
+
+- Added `/relay:pause` and `relay_state.py pause`. The command writes the flag file `.relay/PAUSE`. After each item ends (done, blocked, or stopped), the run skill runs `pause --clear`. If a pause was requested, the run writes its report with a paused note and stops. The item in progress always finishes first. `/relay:run` continues with the next item.
+- A run clears the flag when it starts, so that a request left from an earlier run does not stop it after one item.
+- The flag can appear in the middle of an item, and the run commits with `git add -A`. `pause` therefore adds `PAUSE` to `.relay/.gitignore`, so that the flag never lands in an item commit.
+- A run does not read new commands between items, so the pause must come from another session or terminal in the same repository. A `/relay:pause` typed into the session of the run is not tested.
+- `/relay:status` says when a pause is requested. Raised the plugin version to 0.5.0. The pause is covered by unit tests and a check in a scratch git repository, not by a real run.
+
 ## 2026-12-06 (quality review, retro)
 
 - Added the `quality` stage after the correctness review. The new `quality-reviewer` agent grades the design and code quality of the changed lines against the new `quality-rubric` skill and the `CLAUDE.md` files. Each `must-fix` must name the file and line, the rule, and for a reuse finding the code to reuse. A failed quality review sends the item to the implementer for a refactor round, two at most. If findings are still open after that, the item is committed and the report lists it under Quality debt. If a refactor breaks the proof command (`regressed`), the item is blocked, so that broken code is never committed.

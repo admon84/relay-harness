@@ -38,6 +38,7 @@ claude plugin update relay@relay-local
 1. Add an item with `/relay:add <description>`, or edit `QUEUE.md` in the target repository.
 2. Process the queue with `/relay:run`. Options: `--max N` limits the number of items, `--dry-run` prints the stages and models without a model call, and `--stop-after brief|plan|impl` stops each item after that stage so that you can read the artifacts first. The next run continues from the stored stage.
 3. Check the queue with `/relay:status`.
+4. To stop a run after the item that it is working on, run `/relay:pause` in another session in the same repository. `/relay:pause --cancel` withdraws the request.
 
 The run creates the branch `relay/run-<date>-<n>` and makes one commit for each finished item. It never pushes. Artifacts for each item are in `.relay/items/<id>/`. The run report is `.relay/runs/<run id>/RUN-REPORT.md`.
 
@@ -62,7 +63,7 @@ claude plugin validate .
 
 ## Layout
 
-- `skills/` holds the `add`, `run`, `status`, `clean`, `decision-policy`, and `quality-rubric` skills. The quality rubric is the one definition of the code quality bar. The plan writer, the implementer, and the quality reviewer preload it.
+- `skills/` holds the `add`, `run`, `status`, `clean`, `pause`, `decision-policy`, and `quality-rubric` skills. The quality rubric is the one definition of the code quality bar. The plan writer, the implementer, and the quality reviewer preload it.
 - `agents/` holds the stage agents.
 - `scripts/relay_queue.py` is the only code that writes `QUEUE.md`.
 - `scripts/relay_state.py` holds the stage order, the review and quality loops, the dry run, and the run report. It is the only code that writes `state.json`.

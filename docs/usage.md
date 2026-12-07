@@ -52,6 +52,7 @@ Relay chooses the recommended option for every open question. A vague item gives
 | `/relay:run --stop-after plan` | Stop each item after the brief and plan, so that you can read them first. Use `brief` or `impl` for other stop points. |
 | `/relay:status` | Show the queue and the next stage of each item. |
 | `/relay:clean` | Move all done items out of `QUEUE.md` into `.relay/queue-archive.md`. |
+| `/relay:pause` | Stop the active run after its current item. `--cancel` withdraws the request. |
 
 For a run without you at the keyboard, run this command in the project root:
 
@@ -60,6 +61,8 @@ claude -p "/relay:run --max 10" --permission-mode auto --permission-prompts none
 ```
 
 Each item costs about $0.50 to $1 for a small change. Larger items cost more. The quality review and the retro add to this cost. The new cost is not measured yet. Always set `--max` or `--max-budget-usd` for an unattended run.
+
+To stop an unattended run early, start Claude Code in the same project root and run `/relay:pause`. The run finishes and commits its current item, writes its report, and stops. Run `/relay:run` later to continue with the next item.
 
 ## What a run does
 
