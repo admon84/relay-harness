@@ -2,7 +2,7 @@
 
 Relay is a Claude Code plugin. It turns a Markdown queue of work items into a brief, an implementation plan, and a commit for each item. Each stage runs in an agent with a fresh context. You test the result by hand.
 
-The design is in `C:/repos/docs/dev-harness-plan.md`. This repository holds version 1 of that plan (the plan still uses the old working name, Dev Harness).
+Use Relay to work through a list of small changes without a prompt for each step.
 
 ## Install
 
