@@ -21,7 +21,9 @@ claude plugin marketplace add <path to the Relay repository>
 claude plugin install relay@relay-local
 ```
 
-Claude Code copies an installed plugin to its own cache, so a change to Relay does not reach the installed copy by itself. To update the installed copy, take these steps:
+A marketplace that is a local folder runs the plugin from that folder, not from a copy. After an edit, run `/reload-plugins` or restart Claude Code. `claude plugin list` shows the folder on its `Read from:` line.
+
+If the plugin has no `Read from:` line, Claude Code runs a copy. To update the copy, take these steps:
 
 1. Raise `version` in `.claude-plugin/plugin.json`.
 2. Update the marketplace, then the plugin:
@@ -44,6 +46,10 @@ The run creates the branch `relay/run-<date>-<n>` and makes one commit for each 
 
 Each item goes through brief, plan, implementation, review, quality review, a manual test guide, and a retro. A failed review sends the item back to the implementer, two fix rounds at most. After that the item is blocked. A failed quality review sends the item back for a refactor, two rounds at most. After that the item is committed, and the open findings are reported as quality debt. The retro adds lessons to `.relay/lessons.md`, which later stages read, and proposes Relay prompt changes in the run report.
 
+## Status panel
+
+During `/relay:run`, a band above the prompt shows the queue progress, the stages of the current item, and the running agent. After the run, it shows a summary until you press Dismiss or send a prompt. The panel only reads: it calls `python` for `relay_state.py status` every 5 seconds, and it changes nothing in the run. It needs a Claude Code version that supports hooks modules. The design is in `docs/status-panel-design.md`.
+
 ## More
 
 - `docs/usage.md` explains the queue, the commands, and what to do after a run.
@@ -61,12 +67,22 @@ To check the plugin and marketplace manifests, the skills, and the agents, run t
 claude plugin validate .
 ```
 
+To test the status panel, run this command in the repository root:
+
+```powershell
+claude plugin test .
+```
+
+To check the TypeScript types, first start `claude --plugin-dir .` once in this folder. That start writes `.claude-plugin/types/`. Then run `tsc -p .`.
+
 ## Layout
 
+- `hooks/` holds the status panel. `status-model.ts` is the pure logic, and `status-panel.tsx` holds the event hooks and the drawing.
+- `types/` declares the values that the status panel keeps for a session.
 - `skills/` holds the `add`, `run`, `status`, `clean`, `pause`, `decision-policy`, and `quality-rubric` skills. The quality rubric is the one definition of the code quality bar. The plan writer, the implementer, and the quality reviewer preload it.
 - `agents/` holds the stage agents.
 - `scripts/relay_queue.py` is the only code that writes `QUEUE.md`.
-- `scripts/relay_state.py` holds the stage order, the review and quality loops, the dry run, and the run report. It is the only code that writes `state.json`.
+- `scripts/relay_state.py` holds the stage order, the review and quality loops, the dry run, the run report, and the `status` output for the panel. It is the only code that writes `state.json`.
 - `templates/` holds the section skeletons for the artifacts.
 - `docs/changelog.md` records each change to a prompt, and why.
 

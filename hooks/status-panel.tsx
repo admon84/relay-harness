@@ -1,0 +1,186 @@
+// A live band above the prompt for `/relay:run`. It only watches: every hook passes its
+// event on unchanged, and the one process it starts, `relay_state.py status`, only reads.
+
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register, Timer } from 'claude-code'
+
+import type { RelayStatus } from '../types'
+import { AGENT_PREFIX, parseItemId, parseRunArgs, reduce, statusArgs, toView } from './status-model'
+import type { RunEvent } from './status-model'
+
+const POLL_MS = 5000
+const STATUS_TIMEOUT_MS = 10_000
+
+const runAtom = atom({ plugin: 'relay', key: 'run' } as const, null)
+const statusAtom = atom({ plugin: 'relay', key: 'status' } as const, null)
+const errorAtom = atom({ plugin: 'relay', key: 'statusError' } as const, null)
+
+// A reload starts these over. The engine stops the old timer, and session.start starts a new one.
+let timer: Timer | null = null
+let refreshing: Promise<void> | null = null
+let isStale = false
+
+async function dispatch($: EngineInterface, event: RunEvent) {
+  await update($, runAtom, run => reduce(run, event))
+}
+
+async function readStatus($: EngineInterface) {
+  const run = await read($, runAtom)
+  if (!run) return
+
+  let status: RelayStatus
+  try {
+    const script = `${$.plugin.root}/scripts/relay_state.py`
+    // -B keeps __pycache__ out of the plugin folder.
+    const result = await $.process.run(['python', '-B', script, ...statusArgs(run)], {
+      timeoutMs: STATUS_TIMEOUT_MS,
+    })
+    if (result.exitCode !== 0) {
+      const message = result.stderr.trim().split('\n').pop() || `status exited with code ${result.exitCode}`
+      await update($, errorAtom, () => message)
+      return
+    }
+    status = JSON.parse(result.stdout) as RelayStatus
+  } catch (error) {
+    // The panel is only a view, so a failed read is shown in it and never reaches the run.
+    await update($, errorAtom, () => `cannot read the run status: ${String(error)}`)
+    return
+  }
+
+  await update($, statusAtom, () => status)
+  await update($, errorAtom, () => null)
+  await dispatch($, { type: 'statusRead', status })
+}
+
+async function drainRefreshes($: EngineInterface) {
+  try {
+    while (isStale) {
+      isStale = false
+      await readStatus($)
+    }
+  } finally {
+    refreshing = null
+  }
+}
+
+/** Reads the status. Calls do not overlap: one that arrives during a read adds one more read after it. */
+function refresh($: EngineInterface): Promise<void> {
+  isStale = true
+  refreshing ??= drainRefreshes($)
+  return refreshing
+}
+
+/** The timer runs exactly while a run is active. */
+async function syncTimer($: EngineInterface) {
+  const run = await read($, runAtom)
+
+  if (run?.phase !== 'running') {
+    timer?.cancel()
+    timer = null
+    return
+  }
+  timer ??= $.clock.every(POLL_MS, () => void refresh($))
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await syncTimer($)
+    void refresh($)
+
+    return next(e)
+  })
+
+  on('command.run', { command: 'relay:run' }, async ($, e, next) => {
+    const { isDryRun, max, stopAfter } = parseRunArgs(e.args)
+
+    if (!isDryRun) {
+      await update($, statusAtom, () => null)
+      await update($, errorAtom, () => null)
+      await dispatch($, { type: 'started', max, stopAfter })
+      await syncTimer($)
+      void refresh($)
+    }
+
+    return next(e)
+  })
+
+  on('agent.spawn', async ($, e, next) => {
+    if (!e.subagentType.startsWith(AGENT_PREFIX)) return next(e)
+
+    await dispatch($, {
+      type: 'agentStarted',
+      agentType: e.subagentType,
+      itemId: parseItemId(e.prompt),
+      isBackground: e.background,
+      now: await $.clock.now(),
+    })
+    await syncTimer($)
+
+    const result = await next(e)
+    await dispatch($, result.deny === undefined ? { type: 'agentModel', model: result.model } : { type: 'agentEnded' })
+    void refresh($)
+
+    return result
+  })
+
+  on('agent.report', async ($, e, next) => {
+    if (e.subagentType.startsWith(AGENT_PREFIX)) {
+      await dispatch($, { type: 'agentEnded' })
+      void refresh($)
+    }
+
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const run = await read($, runAtom)
+
+    // A subagent's turn ends with its agentId. Only the main loop ends the run.
+    if (e.agentId === undefined && run?.phase === 'running') {
+      await refresh($)
+      const left = (await read($, statusAtom))?.left ?? 0
+      await dispatch($, { type: 'turnEnded', reason: e.reason, left })
+      await syncTimer($)
+    }
+
+    return next(e)
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    // The engine's own prompts, such as an agent hand-back, are not the person's next prompt.
+    const run = e.isMeta ? null : await read($, runAtom)
+
+    if (run && run.phase !== 'running') await dispatch($, { type: 'dismissed' })
+
+    return next(e)
+  })
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const run = e.props.hasSurvey ? null : await read($, runAtom)
+    if (!run) return next(e)
+
+    const { rows, canDismiss } = toView(
+      run,
+      await read($, statusAtom),
+      await read($, errorAtom),
+      await $.clock.now(),
+      e.props.bodyColumns,
+    )
+    const { Box, Button, Text } = $.ui.resolve(e)
+
+    return (
+      <Box flexDirection="column">
+        {rows.map(row => (
+          <Text wrap="truncate-end">
+            {row.map(segment => (
+              <Text color={segment.color} dimColor={segment.isDim}>
+                {segment.text}
+              </Text>
+            ))}
+          </Text>
+        ))}
+        {canDismiss && <Button key="dismiss" label="Dismiss" onPress={() => dispatch($, { type: 'dismissed' })} />}
+      </Box>
+    )
+  }).catch(($, e, next) => next(e))
+}

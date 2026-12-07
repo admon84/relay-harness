@@ -2,6 +2,14 @@
 
 Record each change to a prompt, and why. Start each entry with the date.
 
+## 2026-12-07 (status panel)
+
+- Added a status panel for `/relay:run`: a hooks module in `hooks/` that draws a band above the prompt. No skill or agent prompt changed.
+- Added `relay_state.py status`, which only reads. `stage_timeline` builds the stage list from the same transitions as a run.
+- The run skill must keep its agent prompt `Item folder: <path>`, because the panel reads the item id from it. A unit test holds this.
+- `relay_queue.py` retries a file replace, because Windows refuses it while the panel reads the file. Raised the plugin version to 0.6.0.
+- Covered by unit tests, mod tests, and two headless runs on a scratch repository (`--stop-after brief`, then `--stop-after plan`). The panel loaded in the second run. The drawing was not seen in a terminal or in Desktop, and no full item ran.
+
 ## 2026-12-07 (UTF-8 streams)
 
 - Fixed a Windows bug in both scripts. A piped stream used the system code page, so a title with a character such as an arrow made the script fail. `add -` also stored non-ASCII input as wrong characters. Both scripts now use UTF-8 for standard input and output.

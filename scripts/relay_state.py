@@ -261,6 +261,98 @@ def remaining_stages(state: ItemState) -> list[str]:
     return remaining
 
 
+def _stage_entry(stage: str, state: str, **extra: object) -> dict:
+    agent = AGENT_BY_STAGE["impl" if stage in LOOP_BY_FIX_STAGE else stage]
+    return {"stage": stage, "agent": agent, "state": state, **extra}
+
+
+def _loop_history(loop: LoopState, spec: LoopSpec) -> list[dict]:
+    entries = []
+    for number, result in enumerate(loop.results, start=1):
+        entries.append(_stage_entry(spec.stage, "done", result=result))
+        if number <= loop.rounds:
+            entries.append(_stage_entry(spec.fix_stage, "done", round=number))
+    return entries
+
+
+def _history(state: ItemState) -> list[dict]:
+    entries = [_stage_entry(stage, "done") for stage in PRE_REVIEW_STAGES if stage in state.completed]
+    for spec in LOOPS:
+        entries += _loop_history(state.loop(spec), spec)
+    return entries + [_stage_entry(stage, "done") for stage in POST_REVIEW_STAGES if stage in state.completed]
+
+
+def _assume_success(state: ItemState, stage: str) -> ItemState:
+    """The state after `stage` succeeds, where success for a review is a pass."""
+    if stage in LOOP_BY_STAGE:
+        return record_loop_result(state, LOOP_BY_STAGE[stage], "pass")
+    if stage in LOOP_BY_FIX_STAGE:
+        return record_loop_round(state, LOOP_BY_FIX_STAGE[stage])
+    return mark_done(state, stage)
+
+
+def stage_timeline(state: ItemState, stop_after: str | None = None) -> list[dict]:
+    """Every stage of an item, for display: the ones that ran, the next one, and the ones expected after it.
+
+    The expected stages assume that every later review passes. They come from
+    the same transitions as a real run, so the stage rules live in one place.
+    """
+    entries = _history(state)
+    step = next_step(state, stop_after)
+    if step.stage == "blocked":
+        # Only a review loop blocks, so the last stage that ran is the one that blocked.
+        unreachable = STAGES[STAGES.index(entries[-1]["stage"]) + 1 :]
+        return entries + [_stage_entry(stage, "skipped") for stage in unreachable]
+    label = "next"
+    while step.stage not in ("finish", "stop"):
+        loop = LOOP_BY_FIX_STAGE.get(step.stage)
+        extra = {"round": state.loop(loop).rounds + 1} if loop else {}
+        entries.append(_stage_entry(step.stage, label, **extra))
+        state = _assume_success(state, step.stage)
+        step = next_step(state, stop_after)
+        label = "planned"
+    return entries
+
+
+def item_status(item: rq.Item, state: ItemState, stop_after: str | None) -> dict:
+    stages = stage_timeline(state, stop_after)
+    if item.status == "blocked":
+        # A failed agent blocks the item without a trace in state.json.
+        stages = [
+            {**entry, "state": "skipped"} if entry["state"] in ("next", "planned") else entry for entry in stages
+        ]
+    return {
+        "id": item.id,
+        "title": item.title,
+        "status": item.status,
+        "next": next_step(state, stop_after).to_json(),
+        "stages": stages,
+    }
+
+
+def queue_status(queue_file: Path, ids: list[str], stop_after: str | None) -> dict:
+    """What the status panel shows. Reads only.
+
+    `ids` are the items that a run already picked up, so `left` counts the
+    items that the run still picks.
+    """
+    root = _project_root(queue_file)
+    items = rq.parse_items(rq.split_lines(rq.read_queue(queue_file)))
+    by_id = {item.id: item for item in items if item.id}
+    return {
+        "pause_requested": (root / PAUSE_FILE).exists(),
+        "left": len(rq.pending_items(items, frozenset(ids))),
+        "max_rounds": MAX_FIX_ROUNDS,
+        "items": [
+            item_status(by_id[item_id], read_state(root / ITEMS_DIR / item_id), stop_after)
+            if item_id in by_id
+            # The user can edit the queue during a run, so a lost id is not an error.
+            else {"id": item_id, "title": "", "status": "missing", "next": None, "stages": []}
+            for item_id in ids
+        ],
+    }
+
+
 def read_state(folder: Path) -> ItemState:
     path = folder / STATE_FILE
     if not path.exists():
@@ -413,6 +505,10 @@ def render_report(run_id: str, branch: str, rows: list[ReportRow], paused: bool 
     return "\n".join(lines) + "\n"
 
 
+def _split_ids(value: str) -> list[str]:
+    return [part for part in value.split(",") if part]
+
+
 def _items_by_id(queue_file: Path) -> dict[str, rq.Item]:
     items = rq.parse_items(rq.split_lines(rq.read_queue(queue_file)))
     return {item.id: item for item in items if item.id}
@@ -462,6 +558,10 @@ def build_parser() -> argparse.ArgumentParser:
     pause = commands.add_parser("pause", help="ask the active run to stop after its current item")
     pause.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
     pause.add_argument("--clear", action="store_true", help="remove the request and print whether there was one")
+    status = commands.add_parser("status", help="print the queue and stage progress as JSON; changes nothing")
+    status.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
+    status.add_argument("--items", default="", help="comma-separated item ids of this run")
+    status.add_argument("--stop-after", choices=STOP_AFTER_CHOICES)
     return parser
 
 
@@ -473,20 +573,19 @@ def run(args: argparse.Namespace) -> None:
     if args.command == "dry-run":
         items = rq.parse_items(rq.split_lines(rq.read_queue(args.queue)))
         items_dir = _project_root(args.queue) / ITEMS_DIR
-        pending = sorted(
-            (item for item in items if item.mark in (" ", "~")), key=lambda item: item.mark != "~"
-        )
-        entries = [(item, read_state(items_dir / (item.id or ""))) for item in pending]
+        entries = [(item, read_state(items_dir / (item.id or ""))) for item in rq.pending_items(items)]
         print(render_dry_run(entries, load_agent_settings(args.agents)), end="")
     elif args.command == "report":
         by_id = _items_by_id(args.queue)
-        ids = [part for part in args.items.split(",") if part]
+        ids = _split_ids(args.items)
         missing = [item_id for item_id in ids if item_id not in by_id]
         if missing:
             raise StateError(f"no queue item has the id {', '.join(missing)}")
         items_dir = _project_root(args.queue) / ITEMS_DIR
         rows = [collect_report_row(by_id[item_id], items_dir) for item_id in ids]
         rq.write_text(args.out, render_report(args.run_id, args.branch, rows, args.paused))
+    elif args.command == "status":
+        _print_json(queue_status(args.queue, _split_ids(args.items), args.stop_after))
     elif args.command == "pause":
         flag = _project_root(args.queue) / PAUSE_FILE
         if args.clear:

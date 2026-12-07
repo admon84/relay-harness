@@ -64,6 +64,20 @@ Each item costs about $0.50 to $1 for a small change. Larger items cost more. Th
 
 To stop an unattended run early, start Claude Code in the same project root and run `/relay:pause`. The run finishes and commits its current item, writes its report, and stops. Run `/relay:run` later to continue with the next item.
 
+## Watch a run
+
+A band above the prompt shows the progress of `/relay:run`. The queue bar has one cell for each item of this run:
+
+| Cell | Meaning |
+|---|---|
+| `#` | Done |
+| `!` | Blocked |
+| `s` | Stopped with `--stop-after` |
+| `>` | Current |
+| `.` | Left |
+
+If a run has more than 20 items, each cell stands for more than one item. In the stage list, `[brief]` is done, `>review` runs now, and `-retro-` is skipped because the item is blocked. After the run, the band shows a summary. To clear it, press Dismiss or send a prompt.
+
 ## What a run does
 
 1. Relay creates the branch `relay/run-<date>-<n>` from your current branch. If you already are on a `relay/run-` branch, it stays there.

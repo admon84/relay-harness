@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import unicodedata
 from dataclasses import dataclass
 from datetime import date
@@ -24,6 +25,8 @@ NEW_FILE_HEADER = "# Queue\n\n"
 DETAIL_INDENT = " " * 6
 SLUG_WORDS = 5
 SLUG_MAX_CHARS = 40
+REPLACE_ATTEMPTS = 10
+REPLACE_RETRY_SECONDS = 0.05
 
 STATUS_BY_MARK = {" ": "queued", "~": "in_progress", "x": "done", "!": "blocked"}
 MARK_BY_FINISH_STATUS = {"done": "x", "blocked": "!"}
@@ -110,17 +113,17 @@ def parse_items(lines: list[str]) -> list[Item]:
     return items
 
 
-def next_item(items: list[Item], skip: frozenset[str] = frozenset()) -> Item | None:
-    """An in-progress item comes first so that a new run resumes it.
+def pending_items(items: list[Item], skip: frozenset[str] = frozenset()) -> list[Item]:
+    """The items still to run, in run order. An in-progress item comes first so that a new run resumes it.
 
     Items whose id is in `skip` are passed over. A run uses this to leave an
     item in progress (for example with --stop-after) without picking it again.
     """
-    for wanted in ("~", " "):
-        for item in items:
-            if item.mark == wanted and item.id not in skip:
-                return item
-    return None
+    return [item for wanted in ("~", " ") for item in items if item.mark == wanted and item.id not in skip]
+
+
+def next_item(items: list[Item], skip: frozenset[str] = frozenset()) -> Item | None:
+    return next(iter(pending_items(items, skip)), None)
 
 
 def make_slug(title: str) -> str:
@@ -254,6 +257,20 @@ def read_queue(path: Path) -> str:
     return path.read_bytes().decode("utf-8")
 
 
+def _replace(source: str, target: Path) -> None:
+    """os.replace, retried because Windows refuses it while another process reads the target.
+
+    The status panel polls these files during a run, so a write can meet a read.
+    """
+    for _ in range(REPLACE_ATTEMPTS - 1):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            time.sleep(REPLACE_RETRY_SECONDS)
+    os.replace(source, target)
+
+
 def write_text(path: Path, text: str) -> None:
     """Replace the file in one step so a crash cannot leave a half-written queue."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -261,7 +278,7 @@ def write_text(path: Path, text: str) -> None:
     try:
         with os.fdopen(handle, "wb") as temp_file:
             temp_file.write(text.encode("utf-8"))
-        os.replace(temp_name, path)
+        _replace(temp_name, path)
     except BaseException:
         os.unlink(temp_name)
         raise

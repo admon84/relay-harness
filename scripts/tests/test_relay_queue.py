@@ -230,6 +230,30 @@ class CleanTests(unittest.TestCase):
         self.assertEqual(entry, "## Cleaned 2026-12-06\n\n- [x] a\n- [x] b\n\n")
 
 
+class WriteTextTests(unittest.TestCase):
+    def test_write_retries_while_a_reader_holds_the_file(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "state.json"
+            real_replace, attempts = rq.os.replace, []
+
+            def busy_once(source, target):
+                attempts.append(target)
+                if len(attempts) == 1:
+                    raise PermissionError("in use")
+                real_replace(source, target)
+
+            with patch.object(rq.os, "replace", busy_once), patch.object(rq.time, "sleep"):
+                rq.write_text(path, "new")
+            self.assertEqual(path.read_text(encoding="utf-8"), "new")
+
+    def test_write_gives_up_and_leaves_no_temporary_file(self):
+        with tempfile.TemporaryDirectory() as name:
+            with patch.object(rq.os, "replace", side_effect=PermissionError), patch.object(rq.time, "sleep"):
+                with self.assertRaises(PermissionError):
+                    rq.write_text(Path(name) / "state.json", "new")
+            self.assertEqual(list(Path(name).iterdir()), [])
+
+
 class StreamEncodingTests(unittest.TestCase):
     """Windows gives piped streams a code page, so these run the scripts as real processes under one."""
 

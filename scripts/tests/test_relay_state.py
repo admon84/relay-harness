@@ -356,6 +356,173 @@ class ListSectionTests(unittest.TestCase):
             self.assertEqual(hs.read_list_section(path, "Prompt proposals"), [])
 
 
+def timeline(state, stop_after=None):
+    """Compact form: `stage`, `stage:result`, or `stage#round`, then a mark for the entry state."""
+    marks = {"done": "", "next": " >", "planned": " ?", "skipped": " -"}
+    return [
+        entry["stage"]
+        + (f":{entry['result']}" if "result" in entry else "")
+        + (f"#{entry['round']}" if "round" in entry else "")
+        + marks[entry["state"]]
+        for entry in hs.stage_timeline(state, stop_after)
+    ]
+
+
+class StageTimelineTests(unittest.TestCase):
+    def test_fresh_item_plans_every_stage(self):
+        self.assertEqual(
+            timeline(hs.ItemState()),
+            ["brief >", "plan ?", "impl ?", "review ?", "quality ?", "test_guide ?", "retro ?"],
+        )
+
+    def test_resumed_item_keeps_its_history(self):
+        self.assertEqual(
+            timeline(hs.ItemState(completed=("brief", "plan"))),
+            ["brief", "plan", "impl >", "review ?", "quality ?", "test_guide ?", "retro ?"],
+        )
+
+    def test_retried_item_runs_the_implementation_again(self):
+        retried = hs.reset_for_retry(quality(AFTER_REVIEW, "fail"))
+        self.assertEqual(timeline(retried)[:3], ["brief", "plan", "impl >"])
+
+    def test_stop_after_ends_the_timeline(self):
+        self.assertEqual(timeline(hs.ItemState(), "brief"), ["brief >"])
+        self.assertEqual(timeline(hs.ItemState(), "plan"), ["brief >", "plan ?"])
+        self.assertEqual(timeline(hs.ItemState(), "impl"), ["brief >", "plan ?", "impl ?"])
+        self.assertEqual(timeline(AFTER_IMPL, "impl"), ["brief", "plan", "impl"])
+
+    def test_review_fail_adds_a_fix_round_and_a_review(self):
+        self.assertEqual(
+            timeline(review(AFTER_IMPL, "fail")),
+            ["brief", "plan", "impl", "review:fail", "fix#1 >", "review ?", "quality ?", "test_guide ?", "retro ?"],
+        )
+
+    def test_quality_debt_goes_on_to_the_test_guide(self):
+        self.assertEqual(
+            timeline(exhaust_quality("fail"))[3:],
+            [
+                "review:pass", "quality:fail", "refactor#1", "quality:fail", "refactor#2", "quality:fail",
+                "test_guide >", "retro ?",
+            ],
+        )
+
+    def test_regressed_block_skips_the_stages_after_quality(self):
+        self.assertEqual(timeline(exhaust_quality("regressed"))[-3:], ["quality:regressed", "test_guide -", "retro -"])
+
+    def test_review_block_skips_quality_and_later_stages(self):
+        state = AFTER_IMPL
+        for _ in range(hs.MAX_FIX_ROUNDS):
+            state = fix(review(state, "fail"))
+        self.assertEqual(
+            timeline(review(state, "fail"))[-4:], ["review:fail", "quality -", "test_guide -", "retro -"]
+        )
+
+    def test_fix_rounds_are_run_by_the_implementer(self):
+        entry = hs.stage_timeline(review(AFTER_IMPL, "fail"))[4]
+        self.assertEqual((entry["stage"], entry["agent"]), ("fix", "implementer"))
+
+    def test_length_grows_by_two_only_after_a_failure_that_leaves_a_round(self):
+        def outcomes(state):
+            stage = stage_of(state)
+            if stage in hs.LOOP_BY_STAGE:
+                spec = hs.LOOP_BY_STAGE[stage]
+                return [(result, hs.record_loop_result(state, spec, result)) for result in spec.results]
+            if stage in hs.LOOP_BY_FIX_STAGE:
+                return [("round", hs.record_loop_round(state, hs.LOOP_BY_FIX_STAGE[stage]))]
+            return [("done", hs.mark_done(state, stage))]
+
+        def walk(state):
+            if stage_of(state) in ("finish", "blocked"):
+                return
+            stage, length = stage_of(state), len(hs.stage_timeline(state))
+            for result, after in outcomes(state):
+                spec = hs.LOOP_BY_STAGE.get(stage)
+                adds_round = result in ("fail", "regressed") and after.loop(spec).rounds < hs.MAX_FIX_ROUNDS
+                with self.subTest(stage=stage, result=result, state=state):
+                    self.assertEqual(len(hs.stage_timeline(after)), length + (2 if adds_round else 0))
+                walk(after)
+
+        walk(hs.ItemState())
+
+
+class StatusTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name)
+        self.queue = self.root / "QUEUE.md"
+        self.queue.write_text(
+            "- [x] Old  <!-- id: old -->\n- [!] Stuck  <!-- id: stuck -->\n"
+            "- [~] A  <!-- id: a -->\n- [ ] B\n- [ ] C  <!-- id: c -->\n",
+            encoding="utf-8",
+        )
+
+    def status(self, *ids, stop_after=None):
+        return hs.queue_status(self.queue, list(ids), stop_after)
+
+    def test_left_counts_the_pending_items_that_the_run_has_not_picked_up(self):
+        self.assertEqual(self.status()["left"], 3)
+        self.assertEqual(self.status("a", "c")["left"], 1)
+
+    def test_item_has_its_title_next_step_and_stages(self):
+        hs.write_state(self.root / hs.ITEMS_DIR / "a", AFTER_IMPL)
+        item = self.status("a")["items"][0]
+        self.assertEqual((item["id"], item["title"], item["status"]), ("a", "A", "in_progress"))
+        self.assertEqual(item["next"], {"stage": "review", "reason": None})
+        self.assertEqual(item["stages"], hs.stage_timeline(AFTER_IMPL))
+
+    def test_stop_after_applies_to_the_items(self):
+        item = self.status("a", stop_after="brief")["items"][0]
+        self.assertEqual([entry["stage"] for entry in item["stages"]], ["brief"])
+
+    def test_item_blocked_by_a_failed_agent_skips_what_did_not_run(self):
+        stages = self.status("stuck")["items"][0]["stages"]
+        self.assertEqual({entry["state"] for entry in stages}, {"skipped"})
+
+    def test_id_that_left_the_queue_is_missing_not_an_error(self):
+        self.assertEqual(self.status("gone")["items"][0]["status"], "missing")
+
+    def test_pause_flag(self):
+        self.assertFalse(self.status()["pause_requested"])
+        hs.request_pause(self.root / hs.PAUSE_FILE)
+        self.assertTrue(self.status()["pause_requested"])
+
+    def test_command_writes_nothing(self):
+        hs.write_state(self.root / hs.ITEMS_DIR / "a", AFTER_IMPL)
+        hs.request_pause(self.root / hs.PAUSE_FILE)
+
+        def snapshot():
+            return {path: path.stat().st_mtime_ns for path in self.root.rglob("*")}
+
+        before = snapshot()
+        out = StringIO()
+        with redirect_stdout(out):
+            code = hs.main(["status", "--queue", str(self.queue), "--items", "a,gone", "--stop-after", "impl"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out.getvalue())["max_rounds"], hs.MAX_FIX_ROUNDS)
+        self.assertEqual(snapshot(), before)
+
+    def test_broken_state_file_exits_1(self):
+        folder = self.root / hs.ITEMS_DIR / "a"
+        folder.mkdir(parents=True)
+        (folder / hs.STATE_FILE).write_text("{not json", encoding="utf-8")
+        err = StringIO()
+        with redirect_stderr(err):
+            code = hs.main(["status", "--queue", str(self.queue), "--items", "a"])
+        self.assertEqual(code, 1)
+        self.assertIn("relay_state.py:", err.getvalue())
+
+
+class RunSkillContractTests(unittest.TestCase):
+    def test_agent_prompt_starts_with_the_item_folder(self):
+        # The status panel reads the current item id from this prompt.
+        skill = Path(__file__).resolve().parents[2] / "skills" / "run" / "SKILL.md"
+        self.assertIn(
+            "The prompt for every agent is `Item folder: <absolute path of the item folder>`",
+            skill.read_text(encoding="utf-8"),
+        )
+
+
 class CommandLineTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
