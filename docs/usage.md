@@ -70,23 +70,20 @@ A panel above the prompt shows the progress of `/relay:run`. The labels are dim,
 
 ```
 Relay   item 2 of 5
-queue   ■▸···        1 done
-stage   ✓✓✓▸···      review (4 of 7)
+queue   ●●○○○        1 done
+stage   ●●●●○○○      review (4 of 7)
 title   Add retry backoff to the fetch client
 agent   reviewer · sonnet · 4 min
 ```
 
 The `queue` row has one mark for each item of this run. The `stage` row has one mark for each stage of the current item, then the name of the current stage.
 
-| Mark | Meaning |
-|---|---|
-| `■` | Item done |
-| `✓` | Stage done |
-| `▸` | Current |
-| `·` | Waiting |
-| `✗` | Blocked item, or failed stage |
-| `‖` | Item stopped with `--stop-after` |
-| `-` | Stage skipped because the item is blocked |
+| Mark | Color | Meaning |
+|---|---|---|
+| `●` | Green | Item or stage done |
+| `●` | Yellow | Current item or stage |
+| `●` | Red | Blocked item, or failed stage |
+| `○` | Gray | Not finished: waiting, skipped, or stopped with `--stop-after` |
 
 If a run has more than 20 items, each queue mark stands for more than one item. A failed review adds stages, so the stage count can grow. If an item is blocked, the `see` row gives the file with the question. After the run, the panel shows a summary. To clear it, press Dismiss or send a prompt.
 

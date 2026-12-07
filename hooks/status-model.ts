@@ -189,40 +189,33 @@ export function reduce(run: RelayRun | null, event: RunEvent): RelayRun | null {
   }
 }
 
-// Escapes keep the source ASCII. Each mark has its own shape, so color only adds to it.
-const MARK = {
-  done: '\u25a0', // filled square
-  check: '\u2713',
-  failed: '\u2717', // ballot x
-  stopped: '\u2016', // double bar
-  current: '\u25b8', // small triangle
-  waiting: '\u00b7', // middle dot
-  skipped: '-',
-}
-const SEPARATOR = ` ${MARK.waiting} `
+type Mark = 'done' | 'current' | 'failed' | 'waiting'
 
-const CELL_COLORS: Record<string, Segment['color']> = {
-  [MARK.done]: 'success',
-  [MARK.failed]: 'error',
-  [MARK.stopped]: 'warning',
-  [MARK.current]: 'warning',
+// Escapes keep the source ASCII. Both circles are in WGL4, so Windows code fonts have
+// them at one size. A half circle is not, and a fallback font would draw it differently.
+const FILLED = '\u25cf'
+const HOLLOW = '\u25cb'
+
+const MARKS: Record<Mark, Segment> = {
+  done: { text: FILLED, color: 'success' },
+  current: { text: FILLED, color: 'warning' },
+  failed: { text: FILLED, color: 'error' },
+  waiting: { text: HOLLOW, isDim: true },
 }
+const SEPARATOR = ' \u00b7 '
+
 // When one cell stands for several items, the mark that most needs attention wins.
-const CELL_PRIORITY = [MARK.current, MARK.failed, MARK.stopped, MARK.waiting, MARK.done]
+const CELL_PRIORITY: readonly Mark[] = ['current', 'failed', 'waiting', 'done']
 
-const markSegment = (mark: string): Segment => ({
-  text: mark,
-  color: CELL_COLORS[mark] ?? (mark === MARK.check ? 'success' : undefined),
-  isDim: mark === MARK.waiting || mark === MARK.skipped,
-})
+const repeated = (mark: Mark, count: number) => Array<Mark>(count).fill(mark)
 
 export function queueBar(counts: QueueCounts): Row {
   const marks = [
-    ...MARK.done.repeat(counts.done),
-    ...MARK.failed.repeat(counts.blocked),
-    ...MARK.stopped.repeat(counts.stopped),
-    ...(counts.isWorking ? [MARK.current] : []),
-    ...MARK.waiting.repeat(counts.left),
+    ...repeated('done', counts.done),
+    ...repeated('failed', counts.blocked),
+    ...repeated('waiting', counts.stopped),
+    ...repeated('current', counts.isWorking ? 1 : 0),
+    ...repeated('waiting', counts.left),
   ]
   const width = Math.min(marks.length, BAR_MAX_CELLS)
 
@@ -231,7 +224,7 @@ export function queueBar(counts: QueueCounts): Row {
       Math.floor((cell * marks.length) / width),
       Math.floor(((cell + 1) * marks.length) / width),
     )
-    return markSegment(CELL_PRIORITY.find(mark => bucket.includes(mark))!)
+    return MARKS[CELL_PRIORITY.find(mark => bucket.includes(mark))!]
   })
 }
 
@@ -285,11 +278,10 @@ function blockedAt(item: RelayItem): number {
   return item.next?.stage === 'blocked' ? item.stages.findLastIndex(entry => entry.state === 'done') : skipped
 }
 
-function stageMark(entry: RelayStageEntry, isBlockingStage: boolean): string {
-  if (isBlockingStage || isFailure(entry)) return MARK.failed
-  if (entry.state === 'done') return MARK.check
-  if (entry.state === 'next') return MARK.current
-  return entry.state === 'skipped' ? MARK.skipped : MARK.waiting
+function stageMark(entry: RelayStageEntry, isBlockingStage: boolean): Mark {
+  if (isBlockingStage || isFailure(entry)) return 'failed'
+  if (entry.state === 'done') return 'done'
+  return entry.state === 'next' ? 'current' : 'waiting'
 }
 
 function stageText(run: RelayRun, item: RelayItem, maxRounds: number): string {
@@ -318,7 +310,7 @@ function itemRows(run: RelayRun, item: RelayItem, maxRounds: number): Row[] {
   }
 
   const failedIndex = isBlocked(item) ? blockedAt(item) : -1
-  const marks = item.stages.map((entry, index) => markSegment(stageMark(entry, index === failedIndex)))
+  const marks = item.stages.map((entry, index) => MARKS[stageMark(entry, index === failedIndex)])
   const rows = [
     labelled('stage', ...marksAndText(marks, stageText(run, item, maxRounds))),
     labelled('title', { text: item.title }),
