@@ -168,7 +168,8 @@ export const register: Register = on => {
     const { Box, Button, Text } = $.ui.resolve(e)
 
     return (
-      <Box flexDirection="column">
+      // The rows align with spaces, which need a monospaced face outside the terminal.
+      <Box flexDirection="column" mono>
         {rows.map(row => (
           <Text wrap="truncate-end">
             {row.map(segment => (
