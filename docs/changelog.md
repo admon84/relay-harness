@@ -1,15 +1,15 @@
 # Changelog
 
-Record each change to a prompt, and why. Start each entry with the date.
+Record each change to a prompt, and why. Start each entry with the plugin version and the date.
 
-## 2026-12-07 (public release)
+## 0.7.0 - 2026-12-07 (public release)
 
 - The skills `add`, `clean`, `pause`, `run`, and `status` now call `relay-script queue` and `relay-script state` with the Bash tool. Before, they called `python`, which many macOS and Linux computers do not have. Their `allowed-tools` lines permit `relay-script` only.
 - The status panel also tries `python3`, then `python`.
 - Renamed the marketplace from `relay-local` to `relay-harness`. If you installed `relay@relay-local`, remove the marketplace `relay-local`, add it again, and install `relay@relay-harness`. Raised the plugin version to 0.7.0.
 - Covered by unit tests, mod tests, and one headless `/relay:add` on Windows. Not tested on macOS or Linux.
 
-## 2026-12-07 (status panel)
+## 0.6.5 - 2026-12-07 (status panel)
 
 - Added a status panel for `/relay:run`: a hooks module in `hooks/` that draws a band above the prompt. No skill or agent prompt changed.
 - Added `relay_state.py status`, which only reads. `stage_timeline` builds the stage list from the same transitions as a run.
@@ -24,11 +24,11 @@ Record each change to a prompt, and why. Start each entry with the date.
 - Claude Desktop drew the outline circle lower than the filled circle. Surfaces with `Svg` now draw the marks of a row as one image, so all circles share one center and size. The terminal keeps the characters. The image uses fixed colors, not the theme colors. The mod tests pass, but the image was not seen in Desktop.
 - The `queue` row is gone, because the first two rows said too much. The first row now has the item marks, then one short state: `starting`, `item 2 of 5`, `between items`, or an end state such as `finished` with `2 of 3 done`. The `queue changed` note and its state fields are gone. The mod tests pass, but the new row was not seen in a terminal or in Desktop. Raised the plugin version to 0.6.5.
 
-## 2026-12-07 (UTF-8 streams)
+## 0.5.0 - 2026-12-07 (UTF-8 streams)
 
 - Fixed a Windows bug in both scripts. A piped stream used the system code page, so a title with a character such as an arrow made the script fail. `add -` also stored non-ASCII input as wrong characters. Both scripts now use UTF-8 for standard input and output.
 
-## 2026-12-06 (pause)
+## 0.5.0 - 2026-12-06 (pause)
 
 - Added `/relay:pause` and `relay_state.py pause`. The command writes the flag file `.relay/PAUSE`. After each item ends (done, blocked, or stopped), the run skill runs `pause --clear`. If a pause was requested, the run writes its report with a paused note and stops. The item in progress always finishes first. `/relay:run` continues with the next item.
 - A run clears the flag when it starts, so that a request left from an earlier run does not stop it after one item.
@@ -36,7 +36,7 @@ Record each change to a prompt, and why. Start each entry with the date.
 - A run does not read new commands between items, so the pause must come from another session or terminal in the same repository. A `/relay:pause` typed into the session of the run is not tested.
 - `/relay:status` says when a pause is requested. Raised the plugin version to 0.5.0. The pause is covered by unit tests and a check in a scratch git repository, not by a real run.
 
-## 2026-12-06 (quality review, retro)
+## 0.4.0 - 2026-12-06 (quality review, retro)
 
 - Added the `quality` stage after the correctness review. The new `quality-reviewer` agent grades the design and code quality of the changed lines against the new `quality-rubric` skill and the `CLAUDE.md` files. Each `must-fix` must name the file and line, the rule, and for a reuse finding the code to reuse. A failed quality review sends the item to the implementer for a refactor round, two at most. If findings are still open after that, the item is committed and the report lists it under Quality debt. If a refactor breaks the proof command (`regressed`), the item is blocked, so that broken code is never committed.
 - The correctness `reviewer` no longer grades style and design. Two reviewers that grade the same rule can make one finding cost two rounds.
@@ -46,27 +46,27 @@ Record each change to a prompt, and why. Start each entry with the date.
 - Renamed the test guide from `05-manual-test.md` to `06-manual-test.md`, so that the file numbers follow the stage order. `05-quality.md` and `07-retro.md` are new. Raised the plugin version to 0.4.0.
 - The new stages are covered by unit tests only. They have not run on a real item.
 
-## 2026-12-06 (clean)
+## 0.3.0 - 2026-12-06 (clean)
 
 - Added `/relay:clean` and `relay_queue.py clean`. It removes every `[x]` item from `QUEUE.md`, wherever it is in the file, and appends the items to `.relay/queue-archive.md`. The archive is written first, so a crash can duplicate an item but not lose one. `/relay:status` suggests the command when more than 20 items are done. Raised the plugin version to 0.3.0.
 - The run skill never reads `QUEUE.md` itself. It reads one item from `relay_queue.py next`. The token cost of a long queue therefore falls on `/relay:status`, which prints every item. A cheaper status output is a possible later change.
 - `/relay:clean` is covered by unit tests only.
 
-## 2026-12-06 (retry, usage guide)
+## 0.2.0 - 2026-12-06 (retry, usage guide)
 
 - Fixed the retry of a blocked item. An item that used up its fix rounds stayed blocked forever, because its state still held the failed reviews. The user answer in `blocked.md` also never reached the agents. Now `relay_state.py retry` moves `blocked.md` to `blocked.previous.md`, resets the review count, and restarts the item at the implementation stage. The `decision-policy` skill tells every agent to read `blocked.previous.md`. The run skill now rewrites `00-request.md` each time it picks an item, so that edits to the item text count.
 - Added `docs/usage.md` and `examples/QUEUE.md`. Raised the plugin version to 0.2.0, so that an installed copy updates.
 - The retry path is covered by unit tests only. It has not run on a real item.
 
-## 2026-12-06 (marketplace)
+## 0.2.0 - 2026-12-06 (marketplace)
 
 - Added `.claude-plugin/marketplace.json` (marketplace `relay-local`, plugin `relay`, source `./`), so that `claude plugin install relay@relay-local` works next to `--plugin-dir`. The file passes `claude plugin validate`. The install itself is not tested, because it changes the user plugin configuration.
 
-## 2026-12-06 (rename)
+## 0.1.0 - 2026-12-06 (rename)
 
 - Renamed the project from Dev Harness to Relay. The plugin is `relay` (`/relay:run`, `/relay:add`, `/relay:status`). The scripts are `relay_queue.py` and `relay_state.py`. The item folder in a target repository is `.relay/`, the run branch is `relay/run-<date>-<n>`, and commit messages start with `relay:`. Entries below this one keep the facts of their time, with the new names. The fixture repository, a scratch test repository, still holds the old `.harness/` folder and `harness/run-*` branches.
 
-## 2026-12-06 (phase 2)
+## 0.1.0 - 2026-12-06 (phase 2)
 
 - Added the `reviewer` and `test-guide-writer` agents, `scripts/relay_state.py` (stage order, review loop, `state.json`, dry run, run report), and the options `--dry-run` and `--stop-after`.
 - Resume now uses `state.json`, not the existence of an artifact. A stage that crashed halfway leaves a partial artifact, and the artifact check would skip it.
@@ -75,7 +75,7 @@ Record each change to a prompt, and why. Start each entry with the date.
 - Test on a scratch test repository (three headless runs): the dry run made two model turns and no changes (about $0.11). `--stop-after plan --max 2` stopped two items after the plan (about $1.10). The next run resumed both. One item passed review in round 1. The reviewer failed the other in round 1 for a real defect (literal tab characters in a test string), the implementer fixed it, and round 2 passed. The Slack item blocked with a correct question about the missing webhook secret. The full run cost about $1.58.
 - Not yet tested: an item that exhausts both fix rounds (covered by unit tests only), and a crash in the middle of a stage.
 
-## 2026-12-06 (phase 1)
+## 0.1.0 - 2026-12-06 (phase 1)
 
 - First draft of the `decision-policy`, `run`, `add`, and `status` skills, and the `brief-writer`, `plan-writer`, and `implementer` agents. The prompts are drafts, not yet taken from the prompts used in the manual process (phase 0).
 - Renamed `queue.py` to `relay_queue.py`. A file named `queue.py` hides the Python standard library module `queue` when the script folder is on the import path.
