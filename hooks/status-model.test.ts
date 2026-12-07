@@ -173,6 +173,14 @@ describe('layout', () => {
     }
   })
 
+  test('the header counts in plain words when no item is current', () => {
+    const header = (value: RelayStatus) => textOf(toView(apply(started)!, value, null, 0, 75).rows[0]!)
+
+    expect(header(status([], 3))).toBe('Relay  [...]  3 items to run')
+    expect(header(status([], 1))).toBe('Relay  [.]  1 item to run')
+    expect(header(status([item('done')], 2))).toBe('Relay  [#..]  1 done, 2 left')
+  })
+
   test('a wide band joins the header with the item, and the stages with the agent', () => {
     const run = apply(started, agent())!
     const view = toView(run, status([item('in_progress')], 2), null, 240_000, 135)

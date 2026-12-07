@@ -220,7 +220,7 @@ for (const surface of SURFACES) {
       await clock.settle()
       const ui = await $.ui.mount(band(surface))
 
-      await shows(ui, '1 of 3 ended: 1 blocked')
+      await shows(ui, 'Relay  [!..]  1 blocked, 2 left')
       await shows(ui, `${ID}: blocked`)
       await shows(ui, '-quality-  -retro-')
       await shows(ui, 'reason the review still fails')
@@ -241,7 +241,7 @@ for (const surface of SURFACES) {
       await report($)
       await turnEnd($)
 
-      await shows(ui, 'Relay  paused  [#..]  1 of 3 ended: 1 done, 2 left')
+      await shows(ui, 'Relay  paused  [#..]  1 done, 2 left')
       await shows(ui, '/relay:run continues with the next item.')
     })
 
@@ -255,7 +255,7 @@ for (const surface of SURFACES) {
       await turnEnd($)
       const ui = await $.ui.mount(band(surface))
 
-      await shows(ui, 'Relay  finished  [#]  1 of 1 ended: 1 done')
+      await shows(ui, 'Relay  finished  [#]  1 done')
       await ui.press({ key: 'dismiss' })
       expect(await ui.find({ type: 'Text', text: /Relay/ })).toBeUndefined()
     })

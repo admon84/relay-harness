@@ -261,35 +261,37 @@ function sideBySide(left: Row, right: Row, columns: number): Row | null {
   return gap < 3 ? null : [...left, { text: ' '.repeat(gap) }, ...right]
 }
 
-function endedText(counts: QueueCounts): string {
-  return [
-    [counts.done, 'done'],
-    [counts.blocked, 'blocked'],
-    [counts.stopped, 'stopped'],
-  ]
-    .filter(([count]) => count !== 0)
+function countList(...counts: [number, string][]): string {
+  return counts
+    .filter(([count]) => count > 0)
     .map(([count, word]) => `${count} ${word}`)
     .join(', ')
 }
 
-function headerRow(phase: RelayRunPhase, counts: QueueCounts, isWide: boolean): Row {
-  const ended = counts.done + counts.blocked + counts.stopped
-  const isRunning = phase === 'running'
-  const showsLeft =
-    counts.left > 0 && (isRunning ? isWide : phase === 'paused' || phase === 'finished')
-  const list = [endedText(counts), showsLeft ? `${counts.left} left` : ''].filter(Boolean).join(', ')
+function progressText(phase: RelayRunPhase, counts: QueueCounts, isWide: boolean): string {
+  const { done, blocked, stopped, isWorking, left, total } = counts
+  const ended = done + blocked + stopped
+  const outcomes: [number, string][] = [
+    [done, 'done'],
+    [blocked, 'blocked'],
+    [stopped, 'stopped'],
+  ]
 
-  let progress: string
-  if (isRunning && counts.isWorking) {
-    const position = `item ${ended + 1} of ${counts.total}`
-    const detail = isWide || !list ? list : `${ended} ended: ${list}`
-    progress = detail ? `${position}   ${detail}` : position
-  } else {
-    progress = `${ended} of ${counts.total} ended` + (list ? `: ${list}` : '')
+  if (phase !== 'running') {
+    return countList(...outcomes, [isWorking ? 1 : 0, 'unfinished'], [left, 'left'])
   }
+  if (isWorking) {
+    // The position already says how many items follow, so a narrow band leaves out `left`.
+    const list = countList(...outcomes, [isWide ? left : 0, 'left'])
+    return [`item ${ended + 1} of ${total}`, list].filter(Boolean).join('   ')
+  }
+  if (ended === 0) return `${total} ${total === 1 ? 'item' : 'items'} to run`
+  return countList(...outcomes, [left, 'left'])
+}
 
-  const title = isRunning ? 'Relay  ' : `Relay  ${phase}  `
-  return [{ text: title }, ...queueBar(counts), { text: `  ${progress}` }]
+function headerRow(phase: RelayRunPhase, counts: QueueCounts, isWide: boolean): Row {
+  const title = phase === 'running' ? 'Relay  ' : `Relay  ${phase}  `
+  return [{ text: title }, ...queueBar(counts), { text: `  ${progressText(phase, counts, isWide)}` }]
 }
 
 function itemText(item: RelayItem, isCurrent: boolean): string {

@@ -433,5 +433,6 @@ The code differs from the design in these points:
 - A pause that goes away while an item is current counts as withdrawn.
 - A run that took up no item leaves no summary.
 - The queue bar is ASCII text. The band does not use `Progress`.
+- The header does not use the word "ended", because it was unclear. Without a current item, it reads `3 items to run` or `1 done, 2 left`.
 - Both scripts set their standard streams to UTF-8, so that non-ASCII titles stay intact on Windows.
 - The type check needs `.claude-plugin/types/`. Claude Code writes that folder only for a folder that it reloads live, such as with `--plugin-dir` in an interactive session.
