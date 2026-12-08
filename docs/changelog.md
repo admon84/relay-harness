@@ -2,6 +2,12 @@
 
 Record each change to a prompt, and why. Start each entry with the plugin version and the date.
 
+## 0.8.0 - 2026-12-07 (run evidence)
+
+These changes come from faults that real runs showed.
+
+- The run skill no longer runs `git commit` for an item that has nothing to commit. If the item changes no file and git excludes `.relay/` and `QUEUE.md`, nothing is staged. Before, the orchestrator had to guess what to record. Raised the plugin version to 0.8.0. Not tested by a real run.
+
 ## 0.7.0 - 2026-12-07 (public release)
 
 - The skills `add`, `clean`, `pause`, `run`, and `status` now call `relay-script queue` and `relay-script state` with the Bash tool. Before, they called `python`, which many macOS and Linux computers do not have. Their `allowed-tools` lines permit `relay-script` only.

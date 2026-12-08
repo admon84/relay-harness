@@ -91,8 +91,8 @@ If a `STATE` command exits with an error, go to "Block the item" with the error 
 
 1. Run `QUEUE finish <id> --status done`.
 2. Run `git add -A`.
-3. Run `git commit` with the message `relay: <id>`, a blank line, then the item title.
-4. Run `STATE commit <folder> <hash>`, where the hash is from `git rev-parse --short HEAD`.
+3. Run `git diff --cached --quiet`. If it exits 0, there is nothing to commit: do not run `git commit`. If a `relay: wip <id>` commit exists, run `STATE commit` with its hash. Otherwise skip step 4.
+4. Otherwise run `git commit` with the message `relay: <id>`, a blank line, then the item title. Then run `STATE commit <folder> <hash>`, where the hash is from `git rev-parse --short HEAD`.
 
 ### Block the item
 
