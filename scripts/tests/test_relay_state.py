@@ -180,6 +180,10 @@ class RetryTests(unittest.TestCase):
         )
         self.assertEqual(hs.reset_for_retry(state), hs.ItemState(("brief", "plan")))
 
+    def test_retry_keeps_the_work_in_progress_commits(self):
+        state = hs.ItemState(("brief", "plan", "impl"), wip_commits=("abc",))
+        self.assertEqual(hs.reset_for_retry(state).wip_commits, ("abc",))
+
     def test_item_blocked_at_the_brief_restarts_at_the_brief(self):
         self.assertEqual(stage_of(hs.reset_for_retry(hs.ItemState())), "brief")
 
@@ -237,6 +241,12 @@ class StateFileTests(unittest.TestCase):
         self.assertEqual(state.review, hs.LoopState(("fail", "pass"), 1))
         self.assertEqual(state.quality, hs.LoopState())
         self.assertEqual(stage_of(state), "quality")
+        self.assertEqual(state.wip_commits, ())
+
+    def test_work_in_progress_commits_round_trip(self):
+        state = hs.ItemState(wip_commits=("abc", "def"))
+        hs.write_state(self.folder, state)
+        self.assertEqual(hs.read_state(self.folder), state)
 
     def test_corrupt_file_raises_with_the_path(self):
         self.folder.mkdir(parents=True)
@@ -560,6 +570,12 @@ class CommandLineTests(unittest.TestCase):
         shown = json.loads(self.call("show", folder)[1])
         self.assertEqual(shown["commit"], "abc123")
         self.assertEqual((shown["quality_reviews"], shown["refactor_rounds"]), (["regressed", "pass"], 1))
+
+    def test_wip_appends_each_commit(self):
+        folder = str(self.folder)
+        self.assertEqual(self.call("wip", folder, "abc")[0], 0)
+        self.assertEqual(self.call("wip", folder, "def")[0], 0)
+        self.assertEqual(json.loads(self.call("show", folder)[1])["wip_commits"], ["abc", "def"])
 
     def test_next_with_stop_after(self):
         folder = str(self.folder)

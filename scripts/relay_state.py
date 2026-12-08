@@ -3,7 +3,7 @@
 
 The orchestrator asks `next` which stage comes next and reports each result back
 with `done`, the loop commands (`review` and `fix`, `quality` and `refactor`), and
-`commit`. The stage order, the review loops, and the round limit live here, so
+`commit`. It records each work-in-progress commit with `wip`. The stage order, the review loops, and the round limit live here, so
 they are tested code and not model judgment.
 """
 from __future__ import annotations
@@ -86,6 +86,7 @@ class ItemState:
     review: LoopState = LoopState()
     quality: LoopState = LoopState()
     commit: str | None = None
+    wip_commits: tuple[str, ...] = ()
 
     # Each loop is stored in the field named after its stage, so LOOPS and the
     # fields of this class must change together.
@@ -109,6 +110,7 @@ class ItemState:
             "quality_reviews": list(self.quality.results),
             "refactor_rounds": self.quality.rounds,
             "commit": self.commit,
+            "wip_commits": list(self.wip_commits),
         }
 
     @classmethod
@@ -118,6 +120,7 @@ class ItemState:
             review=LoopState(tuple(data.get("reviews", ())), int(data.get("fix_rounds", 0))),
             quality=LoopState(tuple(data.get("quality_reviews", ())), int(data.get("refactor_rounds", 0))),
             commit=data.get("commit"),
+            wip_commits=tuple(data.get("wip_commits", ())),
         )
 
 
@@ -202,10 +205,11 @@ def reset_for_retry(state: ItemState) -> ItemState:
     Blocking stashes the code changes of the item, so the code must be built
     again. The brief and the plan stay, because the user's answer is read by
     every stage agent through the decision policy. Both review loops must
-    reset, or an item that used up its rounds could never run again.
+    reset, or an item that used up its rounds could never run again. The
+    work-in-progress commits stay on the branch, so the reviews must still read them.
     """
     kept = tuple(stage for stage in state.completed if stage in ("brief", "plan"))
-    return ItemState(completed=kept)
+    return ItemState(completed=kept, wip_commits=state.wip_commits)
 
 
 def archive_blocked_note(folder: Path) -> None:
@@ -536,6 +540,9 @@ def build_parser() -> argparse.ArgumentParser:
     commit = commands.add_parser("commit", help="record the commit hash of the item")
     add_folder(commit)
     commit.add_argument("hash")
+    wip = commands.add_parser("wip", help="record a work-in-progress commit of the item")
+    add_folder(wip)
+    wip.add_argument("hash")
     retry = commands.add_parser("retry", help="restart a blocked item that the user answered")
     add_folder(retry)
     show = commands.add_parser("show", help="print the state as JSON")
@@ -612,6 +619,8 @@ def run_item_command(args: argparse.Namespace) -> None:
         state = reset_for_retry(state)
     elif args.command == "commit":
         state = replace(state, commit=args.hash)
+    elif args.command == "wip":
+        state = replace(state, wip_commits=state.wip_commits + (args.hash,))
     write_state(args.folder, state)
 
 
