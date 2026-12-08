@@ -95,7 +95,7 @@ If a run has more than 20 items, each item mark stands for more than one item. A
 2. For each queued item, a fresh agent writes the brief, then the plan, then the code. Another agent reviews the code against the acceptance criteria. A failed review sends the item back for a fix, two rounds at most.
 3. A quality reviewer then grades the design and code quality against the quality rubric and your `CLAUDE.md` files. A failed quality review sends the item back for a refactor, two rounds at most. If findings are still open after that, the item is committed with quality debt. If a refactor breaks the proof command, the item is blocked.
 4. An agent writes the manual test guide. A last agent writes a retro: it adds lessons to `.relay/lessons.md` and proposes changes to the Relay prompts.
-5. Each finished item gets one commit. Relay never pushes.
+5. Each finished item gets one commit. Its title and summary describe the code change, and they do not name the item. The run report is the place that connects an item to its commit hash. Relay never pushes.
 6. An item that cannot continue becomes blocked, and Relay goes to the next item.
 7. At the end, Relay writes `RUN-REPORT.md`.
 
@@ -149,3 +149,5 @@ The import joins two proposals only if the file and the text are equal. A new so
 - Relay does not test a user interface in a browser. You do that test.
 - If a run crashes inside the implementation stage, the project keeps partial changes. Commit, stash, or discard them before the next run.
 - Do not edit `QUEUE.md` while a run is active. Edit it between runs.
+- Before you update Relay from a version before 0.9.0, finish each item that stopped after `impl`. The new version does not find its old work-in-progress commit.
+- Do not rebase the run branch between a stop and a resume. Relay stores the hash of the work-in-progress commit, and a rebase changes it.

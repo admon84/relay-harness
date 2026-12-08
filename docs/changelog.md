@@ -2,6 +2,18 @@
 
 Record each change to a prompt, and why. Start each entry with the plugin version and the date.
 
+## 0.9.0 - 2026-12-07 (commit messages)
+
+No real run tested these changes.
+
+- A commit with code now has a title and a short summary of the change. Before, the message held `relay:`, the item id, and the queue item text, which say little about the change.
+- The implementer writes `commit-message.txt` in the item folder, because it knows what changed. The new command `relay_state.py message` removes a final period and limits the title to 72 characters. If the file is missing or empty, the message is the item title, and the command prints a warning. The script has unit tests.
+- The commits that hold only records now have the titles `Record a blocked queue item`, `Record a stopped queue item`, and `Add run report`.
+- `state.json` has the new list `wip_commits`. The reviewer, the quality reviewer, and the test guide writer read these hashes. Before, they searched the git log for the message of the work-in-progress commit.
+- A stop after `impl` with nothing to commit now runs no `git commit` and records no hash.
+- Before you update, finish each item that stopped after `impl`. This version does not find its old work-in-progress commit.
+- Raised the plugin version to 0.9.0.
+
 ## 0.8.0 - 2026-12-07 (run evidence)
 
 These changes come from faults that real runs showed.

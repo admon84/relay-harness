@@ -34,7 +34,7 @@ claude plugin install relay@relay-harness
 4. To stop a run after the item that it is working on, run `/relay:pause` in another session in the same repository. `/relay:pause --cancel` withdraws the request.
 5. See the prompt proposals of all repositories with `/relay:proposals`, and record your decision on each one.
 
-The run creates the branch `relay/run-<date>-<n>` and makes one commit for each finished item. It never pushes. Artifacts for each item are in `.relay/items/<id>/`. The run report is `.relay/runs/<run id>/RUN-REPORT.md`.
+The run creates the branch `relay/run-<date>-<n>` and makes one commit for each finished item, with a message that describes the code change. It never pushes. Artifacts for each item are in `.relay/items/<id>/`. The run report is `.relay/runs/<run id>/RUN-REPORT.md`. It connects each item to its commit hash.
 
 Each item goes through brief, plan, implementation, review, quality review, a manual test guide, and a retro. A failed review sends the item back to the implementer, two fix rounds at most. After that the item is blocked. A failed quality review sends the item back for a refactor, two rounds at most. After that the item is committed, and the open findings are reported as quality debt. The retro adds lessons to `.relay/lessons.md`, which later stages read, and proposes Relay prompt changes. The run report holds them, and so does one list in `~/.claude/relay/` that all repositories share.
 
@@ -131,6 +131,7 @@ These parts are not tested on a real item:
 - `/relay:clean` and `/relay:pause`
 - `/relay:proposals`, and the import of proposals at the end of a run
 - the 0.8.0 changes to the stage prompts and the run skill
+- the 0.9.0 commit messages, and the review of a work-in-progress commit by its stored hash
 - the current layout of the status panel, in a terminal or in Claude Desktop
 - the install from GitHub
 - macOS and Linux

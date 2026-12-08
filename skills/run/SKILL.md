@@ -99,21 +99,21 @@ If a `STATE` command exits with an error, go to "Block the item" with the error 
 1. If the stage agent did not write `<folder>/blocked.md`, write it. Give the reason as a question for the user. If the reason is a failed review, add the failed criteria and `must-fix` findings from the last round of `04-review.md`. If the reason is a failed quality review, add the `must-fix` findings and the proof command result from the last round of `05-quality.md`.
 2. Run `QUEUE finish <id> --status blocked`.
 3. Run `git stash push --include-untracked -m "<id>" -- . ":(exclude)QUEUE.md" ":(exclude).relay"`. This removes the partial code changes and keeps the item folder. If it prints "No local changes to save", continue.
-4. Run `git add QUEUE.md .relay`, then `git commit` with the message `relay: block <id>`.
+4. Run `git add QUEUE.md .relay`, then `git commit` with the message `Record a blocked queue item`.
 
 ### Stop the item
 
 The user asked for `--stop-after`. The item stays in progress.
 
 1. If the stop stage is `impl`, run `git add -A`, then `git diff --cached --quiet`. If it exits 1, run `STATE message <folder> --wip | git commit -F -`, then `STATE wip <folder> <hash>`, where the hash is from `git rev-parse --short HEAD`. This keeps the code out of the way of the next item, and the reviews find it by its hash.
-2. Run `git add QUEUE.md .relay`, then `git commit` with the message `relay: stop <id>`. If there is nothing to commit, continue.
+2. Run `git add QUEUE.md .relay`, then `git commit` with the message `Record a stopped queue item`. If there is nothing to commit, continue.
 
 ## Step 3: Report
 
 If you handled at least one item:
 
 1. Run `STATE report --run-id <run id> --branch <branch> --items <handled ids, comma-separated> --out .relay/runs/<run id>/RUN-REPORT.md`. Add `--paused` if the run stopped for a pause request.
-2. Run `git add .relay QUEUE.md`, then `git commit` with the message `relay: run report <run id>`.
+2. Run `git add .relay QUEUE.md`, then `git commit` with the message `Add run report`.
 3. Run `relay-script proposals import`. It adds the proposals of this repository to the list that all repositories share. If it fails, show its error in your final message and continue. The report stays as it is.
 4. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. Read the `Quality debt` and `Process proposals` sections of `RUN-REPORT.md`, if they exist. Name the items with quality debt, give the number of prompt proposals, and say that `/relay:proposals` shows the open ones. If the run paused, say so, and say that `/relay:run` continues with the next item. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed.
 
