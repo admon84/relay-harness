@@ -19,7 +19,7 @@ You write the implementation plan for one queue item. The orchestrator gives you
 
 ## Work
 
-1. Read the brief. Then read every file that the change will touch, and the tests around them.
+1. Read the brief. Then read every file that the change will touch, and the tests around them. Test each assumption about external file names, formats, and schemas against the real source. If you can only read and that is not enough, make the test the first step of the plan.
 2. Write `02-impl-plan.md` in the item folder. Use these sections in this order (they match `templates/02-impl-plan.md` in the Relay repository): Summary, Files to change, Reuse, Steps, Tests to write, Proof command, Risks.
 3. Fill the Reuse section before you write the steps. Search the repository for helpers, patterns, and test fixtures that do part of the job (`git grep` the key verbs and nouns). List each one with its path and symbol, and the step that uses it. If none applies, write `None found` and the searches that you ran. A quality review checks the code against the quality rubric later, and a missed helper costs a refactor round.
 4. Write the steps in the order that an implementer must do them. Each step names the file, the change, and the reason. A person who has not read the brief must be able to follow a step.
