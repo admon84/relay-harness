@@ -209,14 +209,14 @@ for (const surface of SURFACES) {
       await clock.advance(240_000)
       const ui = await $.ui.mount(band(surface))
 
-      await shows(ui, 'item 1 of 3')
+      await shows(ui, 'task 1/3')
       await shows(ui, 'title   Add retry backoff')
-      await shows(ui, 'review (4 of 7)')
+      await shows(ui, 'review')
       await shows(ui, 'agent   reviewer \u00b7 sonnet \u00b7 4 min')
 
       await report($)
       await clock.settle()
-      await shows(ui, 'next: review (4 of 7)')
+      await shows(ui, 'next: review')
     })
 
     test('draws the marks as one image per row, except on the terminal', async ($, on) => {
@@ -237,6 +237,20 @@ for (const surface of SURFACES) {
       }
     })
 
+    test('draws a rule above the band, on the terminal only', async ($, on) => {
+      const { clock } = engine(on)
+
+      await command($)
+      await clock.settle()
+      const ui = await $.ui.mount(band(surface))
+
+      if (surface === 'terminal') {
+        await shows(ui, '─'.repeat(band(surface).props.bodyColumns))
+      } else {
+        expect(await ui.find({ type: 'Text', text: /─/ })).toBeUndefined()
+      }
+    })
+
     test('fix round', async ($, on) => {
       const { clock, world } = engine(on)
       const words = ['[impl]', '[review fail]', '>fix#1', 'review', 'retro']
@@ -247,7 +261,7 @@ for (const surface of SURFACES) {
       await clock.settle()
       const ui = await $.ui.mount(band(surface))
 
-      await shows(ui, 'fix round 1 of 2 (3 of 5)')
+      await shows(ui, 'fix round 1/2')
     })
 
     test('blocked', async ($, on) => {
@@ -281,7 +295,7 @@ for (const surface of SURFACES) {
       await turnEnd($)
 
       await shows(ui, 'paused')
-      await shows(ui, '1 of 3 done')
+      await shows(ui, '1/3 done')
       await shows(ui, 'next    /relay:run continues with the next item')
     })
 
@@ -296,7 +310,7 @@ for (const surface of SURFACES) {
       const ui = await $.ui.mount(band(surface))
 
       await shows(ui, 'finished')
-      await shows(ui, '1 of 1 done')
+      await shows(ui, '1/1 done')
       await ui.press({ key: 'dismiss' })
       expect(await ui.find({ type: 'Text', text: /Relay/ })).toBeUndefined()
     })
@@ -310,7 +324,7 @@ for (const surface of SURFACES) {
       const ui = await $.ui.mount(band(surface))
 
       await shows(ui, 'interrupted')
-      await shows(ui, 'stopped during review (4 of 7)')
+      await shows(ui, 'stopped during review')
       await shows(ui, '/relay:run resumes this item at review')
 
       await prompt($, 'agent report', true)

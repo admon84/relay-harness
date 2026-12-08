@@ -252,23 +252,20 @@ function stageMark(entry: RelayStageEntry, isBlockingStage: boolean): Mark {
 }
 
 function stageText(run: RelayRun, item: RelayItem, maxRounds: number): string {
-  const total = item.stages.length
   if (isBlocked(item)) {
     const failed = item.stages[blockedAt(item)]
     return failed ? `blocked at ${stageName(failed.stage)}` : 'blocked'
   }
 
-  const index = item.stages.findIndex(entry => entry.state === 'next')
-  const next = item.stages[index]
-  if (!next) return (item.next?.stage === 'stop' && item.next.reason) || `all ${total} done`
+  const next = item.stages.find(entry => entry.state === 'next')
+  if (!next) return (item.next?.stage === 'stop' && item.next.reason) || `all ${item.stages.length} done`
 
-  const round = next.round === undefined ? '' : ` round ${next.round} of ${maxRounds}`
+  const round = next.round === undefined ? '' : ` round ${next.round}/${maxRounds}`
   const name = stageName(next.stage) + round
-  const position = `(${index + 1} of ${total})`
 
-  if (run.phase !== 'running') return `stopped during ${name} ${position}`
+  if (run.phase !== 'running') return `stopped during ${name}`
   const isRunning = run.agent?.type === AGENT_PREFIX + next.agent
-  return `${isRunning ? '' : 'next: '}${name} ${position}`
+  return `${isRunning ? '' : 'next: '}${name}`
 }
 
 function itemRows(run: RelayRun, item: RelayItem, maxRounds: number): Row[] {
@@ -314,12 +311,12 @@ const PHASE_COLORS: Record<RelayRunPhase, Segment['color']> = {
 function queueState(run: RelayRun, status: RelayStatus, counts: QueueCounts): Segment[] {
   if (run.phase !== 'running') {
     const phase = { text: run.phase, color: PHASE_COLORS[run.phase] }
-    return [phase, { text: `${SEPARATOR}${counts.done} of ${counts.total} done` }]
+    return [phase, { text: `${SEPARATOR}${counts.done}/${counts.total} done` }]
   }
   if (status.items.length === 0) return [{ text: 'starting' }]
 
   const position = counts.isWorking
-    ? `item ${counts.done + counts.blocked + counts.stopped + 1} of ${counts.total}`
+    ? `task ${counts.done + counts.blocked + counts.stopped + 1}/${counts.total}`
     : 'between items'
   const pause: Segment[] = status.pause_requested
     ? [{ text: `${SEPARATOR}pauses after this item`, color: 'warning' }]

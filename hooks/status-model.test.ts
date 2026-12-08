@@ -154,8 +154,8 @@ describe('layout', () => {
 
   test('every value starts in the same column', () => {
     expect(rowsOf(running, status([item('in_progress')], 2), 240_000)).toEqual([
-      'Relay   \u25cf\u25cb\u25cb          item 1 of 3',
-      'stage   \u25cf\u25cf           review (2 of 2)',
+      'Relay   \u25cf\u25cb\u25cb          task 1/3',
+      'stage   \u25cf\u25cf           review',
       'title   Add retry backoff to the fetch client',
       'agent   reviewer \u00b7 4 min',
     ])
@@ -171,7 +171,7 @@ describe('layout', () => {
   test('a fix round marks the failure and names the round', () => {
     const idle = apply(started, agent(), { type: 'agentEnded' })!
     expect(rowsOf(idle, status([fixing]))[1]).toBe(
-      'stage   \u25cf\u25cf\u25cf\u25cb         next: fix round 1 of 2 (3 of 4)',
+      'stage   \u25cf\u25cf\u25cf\u25cb         next: fix round 1/2',
     )
   })
 
@@ -194,7 +194,7 @@ describe('layout', () => {
   test('an ended run says how many items are done', () => {
     const finished = apply(started, agent(), ended('answer'))!
     expect(rowsOf(finished, status([item('done'), item('blocked')]))[0]).toBe(
-      'Relay   \u25cf\u25cf           finished \u00b7 1 of 2 done',
+      'Relay   \u25cf\u25cf           finished \u00b7 1/2 done',
     )
   })
 })

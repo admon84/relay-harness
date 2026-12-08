@@ -72,8 +72,8 @@ To stop an unattended run early, start Claude Code in the same project root and 
 A panel above the prompt shows the progress of `/relay:run`. The labels are dim, and the values are bright:
 
 ```
-Relay   ●●○○○        item 2 of 5
-stage   ●●●●○○○      review (4 of 7)
+Relay   ●●○○○        task 2/5
+stage   ●●●●○○○      review
 title   Add retry backoff to the fetch client
 agent   reviewer · sonnet · 4 min
 ```

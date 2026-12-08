@@ -12,6 +12,10 @@ No real run tested these changes.
 - `state.json` has the new list `wip_commits`. The reviewer, the quality reviewer, and the test guide writer read these hashes. Before, they searched the git log for the message of the work-in-progress commit.
 - A stop after `impl` with nothing to commit now runs no `git commit` and records no hash.
 - Before you update, finish each item that stopped after `impl`. This version does not find its old work-in-progress commit.
+- The stage row of the status panel no longer shows the stage position, such as `(4 of 7)`. The marks beside it show the same fact. The mod tests pass, but the row was not seen in a terminal or in Desktop.
+- The first row of the status panel now says `task 1/3`, not `item 1 of 3`.
+- The panel now writes its counts with a slash, as in `1/3 done` and `fix round 1/2`. The shorter form leaves more room in the row.
+- In a terminal, the status panel now draws a dim line above its first row, because the row touched the chat output. The desktop app does not get the line. The mod tests pass, but the line was not seen in a terminal.
 - Raised the plugin version to 0.9.0.
 
 ## 0.8.0 - 2026-12-07 (run evidence)

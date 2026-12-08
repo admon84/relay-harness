@@ -13,6 +13,7 @@ const POLL_MS = 5000
 const STATUS_TIMEOUT_MS = 10_000
 // The same candidates, in the same order, as bin/relay-script.
 const PYTHON_COMMANDS = ['python3', 'python']
+const RULE_CELL = '─'
 
 const runAtom = atom({ plugin: 'relay', key: 'run' } as const, null)
 const statusAtom = atom({ plugin: 'relay', key: 'status' } as const, null)
@@ -191,8 +192,9 @@ export const register: Register = on => {
       await $.clock.now(),
     )
     const { Box, Button, Text } = $.ui.resolve(e)
+    const isTerminal = e.surface === 'terminal'
     // The terminal has no Svg, and its cells already align the circle characters.
-    const Svg = e.surface === 'terminal' ? null : $.ui.resolve(e).Svg
+    const Svg = isTerminal ? null : $.ui.resolve(e).Svg
 
     const line = (segments: Row) => (
       <Text wrap="truncate-end">
@@ -224,6 +226,8 @@ export const register: Register = on => {
     return (
       // The rows align with spaces, which need a monospaced face outside the terminal.
       <Box flexDirection="column" mono>
+        {/* In a terminal the band touches the chat output. Other surfaces set it apart themselves. */}
+        {isTerminal && <Text dimColor>{RULE_CELL.repeat(e.props.bodyColumns)}</Text>}
         {rows.map(drawnRow)}
         {canDismiss && (
           // Lines the button up with the values, past the label column.
