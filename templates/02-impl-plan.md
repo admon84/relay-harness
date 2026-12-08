@@ -24,8 +24,8 @@ Ordered. Each step names the file, the change, and the reason.
 
 ## Tests to write
 
-| Test | Covers criterion |
-|---|---|
+| Test | Covers criterion | Code path | Fails if |
+|---|---|---|---|
 
 ## Proof command
 

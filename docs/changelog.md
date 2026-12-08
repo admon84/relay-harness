@@ -12,6 +12,7 @@ These changes come from faults that real runs showed.
 - Neither change to the implementer is tested by a real run.
 - The brief writer and the plan writer now compare the changed files with `HEAD`, not with a main branch. The run branch holds the commits of earlier items.
 - The reviewer, the quality reviewer, and the test guide writer now also read the work-in-progress commit of an item. After `--stop-after impl`, `git diff HEAD` showed them none of the committed code. A unit test runs the search on a temporary git repository. Not tested by a real run.
+- Tests must now test something. The plan names, for each test, the code path and the code change that makes it fail. The brief writer, the plan writer, and the reviewer require that a filtered test run selects at least one test, because an empty filter exits 0. A criterion for a main path must expect a result that a fallback path cannot give. The plan template has the new columns Code path and Fails if. Not tested by a real run. To see the effect, read the new columns and the test counts in `04-review.md` of later items.
 
 ## 0.7.0 - 2026-12-07 (public release)
 

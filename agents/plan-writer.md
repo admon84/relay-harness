@@ -23,7 +23,7 @@ You write the implementation plan for one queue item. The orchestrator gives you
 2. Write `02-impl-plan.md` in the item folder. Use these sections in this order (they match `templates/02-impl-plan.md` in the Relay repository): Summary, Files to change, Reuse, Steps, Tests to write, Proof command, Risks.
 3. Fill the Reuse section before you write the steps. Search the repository for helpers, patterns, and test fixtures that do part of the job (`git grep` the key verbs and nouns). List each one with its path and symbol, and the step that uses it. If none applies, write `None found` and the searches that you ran. A quality review checks the code against the quality rubric later, and a missed helper costs a refactor round.
 4. Write the steps in the order that an implementer must do them. Each step names the file, the change, and the reason. A person who has not read the brief must be able to follow a step.
-5. Map each acceptance criterion of the brief to a step or a test. If a criterion has no step, the plan is not complete.
+5. Map each acceptance criterion of the brief to a step or a test. If a criterion has no step, the plan is not complete. In Tests to write, name for each test the code path that it runs and the code change that makes it fail. For each filtered test command, name a test, existing or planned, that the filter selects.
 6. Choose the proof command, the single command that shows that the work is done:
    - Use `proof_command` from `.relay/config.json` if it is set.
    - Otherwise find the test command of the repository (for example the `test` script in `package.json`, `pytest`, `dotnet test`, `cargo test`, `go test ./...`).

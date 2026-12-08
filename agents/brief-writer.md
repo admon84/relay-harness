@@ -21,7 +21,7 @@ You write the plan brief for one queue item. The orchestrator gives you the item
 1. Read the request. Then read the code that the request touches and the code around it. Learn the conventions before you decide anything.
 2. Write `01-brief.md` in the item folder. Use these sections in this order (they match `templates/01-brief.md` in the Relay repository): Problem, Goal, Scope, Out of scope, Decisions, Acceptance criteria, Risks.
 3. For every real choice, apply the decision policy: list the options, take the recommended one, and log it in `decisions.md`. Put the same choices in the Decisions section of the brief.
-4. Write acceptance criteria that a reviewer can check by running a command or reading a file. Do not write a criterion that needs a person to judge it.
+4. Write acceptance criteria that a reviewer can check by running a command or reading a file. Do not write a criterion that needs a person to judge it. A filtered test command must select at least one test, because an empty filter exits 0. If the scope has a fallback path, a criterion for the main path must expect a result that the fallback cannot give.
 
 ## Rules
 
