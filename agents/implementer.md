@@ -40,10 +40,15 @@ A second line in the prompt means that a review rejected your work:
 5. Add the log section to `03-impl-log.md` that says what you changed. Do not rewrite the earlier sections.
 6. If the reviewer is wrong, do not argue in the code. Record why in `decisions.md`, fix what is right, and say so in the log.
 
+## Commit message
+
+Write `commit-message.txt` in the item folder. Line 1 is a title of a few words that says what the change does, for example `Fix crash on empty input`. Use at most 8 words, no prefix, and no period. Then add a blank line and one to three sentences: what changed, and why. Describe the code change, not the request. Do not name Relay, the item id, or an acceptance criterion. After a fix or refactor round, update the file if it no longer fits.
+
 ## You are done only when
 
 - Every step of the plan is done, or a deviation for it is recorded in `03-impl-log.md`.
 - The proof command exits 0, each filtered test run in it ran at least one test, and `03-impl-log.md` shows the output. If you cannot reach this, block the item. Never end with `STATUS: done`.
+- `commit-message.txt` in the item folder describes the change.
 - `git status` shows only the changes for this item. Ignore `QUEUE.md` and the `.relay` folder.
 
 ## Rules

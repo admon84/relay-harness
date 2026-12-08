@@ -38,6 +38,10 @@ AGENT_BY_STAGE = {
 QUALITY_FILE = "05-quality.md"
 MANUAL_TEST_FILE = "06-manual-test.md"
 RETRO_FILE = "07-retro.md"
+REQUEST_FILE = "00-request.md"
+COMMIT_MESSAGE_FILE = "commit-message.txt"
+COMMIT_TITLE_MAX_LENGTH = 72
+WIP_TITLE_SUFFIX = " (work in progress)"
 PROPOSALS_HEADING = "Prompt proposals"
 BLOCKED_NOTE_MAX_LINES = 12
 RETRY_SEPARATOR = "\n\n---\n\n"
@@ -371,6 +375,44 @@ def write_state(folder: Path, state: ItemState) -> None:
     rq.write_text(folder / STATE_FILE, json.dumps(state.to_json(), indent=2) + "\n")
 
 
+def _short_title(title: str, limit: int) -> str:
+    """Drop a final period, and cut a title over `limit` characters after a whole word."""
+    title = title.strip().rstrip(". ")
+    if len(title) <= limit:
+        return title
+    head, space, _ = title[: limit + 1].rpartition(" ")
+    return (head if space else title[:limit]).rstrip(". ")
+
+
+def format_commit_message(text: str, wip: bool = False) -> str:
+    """Make a git message from text whose first line is the title and whose other lines are the body."""
+    title, _, body = text.strip().partition("\n")
+    suffix = WIP_TITLE_SUFFIX if wip else ""
+    title = _short_title(title, COMMIT_TITLE_MAX_LENGTH - len(suffix)) + suffix
+    body = body.strip()
+    return f"{title}\n\n{body}\n" if body else f"{title}\n"
+
+
+def _read_stripped(path: Path) -> str:
+    return path.read_text(encoding="utf-8-sig").strip() if path.exists() else ""
+
+
+def commit_message(folder: Path, wip: bool = False) -> tuple[str, str | None]:
+    """Return the commit message of an item, and a warning if the implementer wrote none.
+
+    The item title stands in then, so that a missing file does not block finished work.
+    """
+    written = _read_stripped(folder / COMMIT_MESSAGE_FILE)
+    if written:
+        return format_commit_message(written, wip), None
+    request = _read_stripped(folder / REQUEST_FILE)
+    title = request.partition("\n")[0].removeprefix("# ")
+    if not title:
+        raise StateError(f"{folder} has no {COMMIT_MESSAGE_FILE} and no title in {REQUEST_FILE}")
+    warning = f"{COMMIT_MESSAGE_FILE} is missing or empty, so the message is the item title"
+    return format_commit_message(title, wip), warning
+
+
 def parse_agent_settings(agent_text: str) -> tuple[str, str]:
     """Return (model, effort) from the frontmatter of an agent file."""
     frontmatter = agent_text.split("---")[1] if agent_text.startswith("---") else ""
@@ -543,6 +585,9 @@ def build_parser() -> argparse.ArgumentParser:
     wip = commands.add_parser("wip", help="record a work-in-progress commit of the item")
     add_folder(wip)
     wip.add_argument("hash")
+    message = commands.add_parser("message", help="print the commit message of the item; changes nothing")
+    add_folder(message)
+    message.add_argument("--wip", action="store_true", help="mark the title as work in progress")
     retry = commands.add_parser("retry", help="restart a blocked item that the user answered")
     add_folder(retry)
     show = commands.add_parser("show", help="print the state as JSON")
@@ -600,7 +645,17 @@ def run(args: argparse.Namespace) -> None:
         run_item_command(args)
 
 
+def print_commit_message(folder: Path, wip: bool) -> None:
+    message, warning = commit_message(folder, wip)
+    if warning:
+        print(f"relay_state.py: warning: {warning}", file=sys.stderr)
+    print(message, end="")
+
+
 def run_item_command(args: argparse.Namespace) -> None:
+    if args.command == "message":
+        print_commit_message(args.folder, args.wip)
+        return
     state = read_state(args.folder)
     if args.command == "next":
         rq.print_json(next_step(state, args.stop_after).to_json())

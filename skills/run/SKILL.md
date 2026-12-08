@@ -92,7 +92,7 @@ If a `STATE` command exits with an error, go to "Block the item" with the error 
 1. Run `QUEUE finish <id> --status done`.
 2. Run `git add -A`.
 3. Run `git diff --cached --quiet`. If it exits 0, there is nothing to commit: skip step 4, and do not run `git commit`. In that case, if `wip_commits` in `STATE show <folder>` holds a hash, run `STATE commit <folder> <hash>` with the last one.
-4. Otherwise run `git commit` with the message `relay: <id>`, a blank line, then the item title. Then run `STATE commit <folder> <hash>`, where the hash is from `git rev-parse --short HEAD`.
+4. Otherwise run `STATE message <folder> | git commit -F -`. Never write the message yourself. Then run `STATE commit <folder> <hash>`, where the hash is from `git rev-parse --short HEAD`.
 
 ### Block the item
 
@@ -105,7 +105,7 @@ If a `STATE` command exits with an error, go to "Block the item" with the error 
 
 The user asked for `--stop-after`. The item stays in progress.
 
-1. If the stop stage is `impl`, run `git add -A`, then `git diff --cached --quiet`. If it exits 1, run `git commit` with the message `relay: wip <id> (stopped after impl)`, then `STATE wip <folder> <hash>`, where the hash is from `git rev-parse --short HEAD`. This keeps the code out of the way of the next item, and the reviews find it by its hash.
+1. If the stop stage is `impl`, run `git add -A`, then `git diff --cached --quiet`. If it exits 1, run `STATE message <folder> --wip | git commit -F -`, then `STATE wip <folder> <hash>`, where the hash is from `git rev-parse --short HEAD`. This keeps the code out of the way of the next item, and the reviews find it by its hash.
 2. Run `git add QUEUE.md .relay`, then `git commit` with the message `relay: stop <id>`. If there is nothing to commit, continue.
 
 ## Step 3: Report

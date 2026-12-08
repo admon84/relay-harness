@@ -255,6 +255,61 @@ class StateFileTests(unittest.TestCase):
             hs.read_state(self.folder)
 
 
+class CommitMessageTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.folder = Path(self.dir.name)
+
+    def write(self, name, text):
+        (self.folder / name).write_text(text, encoding="utf-8")
+
+    def test_title_loses_its_final_period_and_the_body_stays(self):
+        self.assertEqual(
+            hs.format_commit_message("Fix the crash.\n\nThe input was empty.\nNow it is checked.\n"),
+            "Fix the crash\n\nThe input was empty.\nNow it is checked.\n",
+        )
+
+    def test_body_is_separated_from_the_title_by_one_blank_line(self):
+        for text in ("Title\nBody", "Title\n\n\nBody"):
+            self.assertEqual(hs.format_commit_message(text), "Title\n\nBody\n")
+
+    def test_long_title_is_cut_after_a_whole_word(self):
+        title = "word " * 20
+        self.assertEqual(hs.format_commit_message(title), " ".join(["word"] * 14) + "\n")
+
+    def test_title_at_the_limit_is_not_cut(self):
+        title = "a" * 70 + " b"
+        self.assertEqual(hs.format_commit_message(title), title + "\n")
+
+    def test_long_word_is_cut_at_the_limit(self):
+        message = hs.format_commit_message("a" * 100)
+        self.assertEqual(message, "a" * hs.COMMIT_TITLE_MAX_LENGTH + "\n")
+
+    def test_wip_suffix_counts_toward_the_limit(self):
+        title = hs.format_commit_message("word " * 20, wip=True).rstrip("\n")
+        self.assertTrue(title.endswith("word" + hs.WIP_TITLE_SUFFIX))
+        self.assertLessEqual(len(title), hs.COMMIT_TITLE_MAX_LENGTH)
+
+    def test_written_message_wins_over_the_item_title(self):
+        self.write(hs.REQUEST_FILE, "# The request\n")
+        self.write(hs.COMMIT_MESSAGE_FILE, "The change\n")
+        self.assertEqual(hs.commit_message(self.folder), ("The change\n", None))
+
+    def test_missing_or_empty_file_falls_back_to_the_item_title_with_a_warning(self):
+        self.write(hs.REQUEST_FILE, "# Add a thing.\n\nDetails that stay out.\n")
+        for text in (None, " \n"):
+            if text is not None:
+                self.write(hs.COMMIT_MESSAGE_FILE, text)
+            message, warning = hs.commit_message(self.folder, wip=True)
+            self.assertEqual(message, "Add a thing (work in progress)\n")
+            self.assertIn(hs.COMMIT_MESSAGE_FILE, warning)
+
+    def test_no_message_and_no_request_is_an_error(self):
+        with self.assertRaisesRegex(hs.StateError, hs.REQUEST_FILE):
+            hs.commit_message(self.folder)
+
+
 class AgentSettingsTests(unittest.TestCase):
     def test_reads_model_and_effort_from_frontmatter(self):
         text = "---\nname: x\nmodel: opus\neffort: high\n---\nBody mentions model: nope\n"
@@ -576,6 +631,14 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(self.call("wip", folder, "abc")[0], 0)
         self.assertEqual(self.call("wip", folder, "def")[0], 0)
         self.assertEqual(json.loads(self.call("show", folder)[1])["wip_commits"], ["abc", "def"])
+
+    def test_message_prints_only_the_message_on_stdout(self):
+        self.folder.mkdir(parents=True)
+        (self.folder / hs.REQUEST_FILE).write_text("# A\n", encoding="utf-8")
+        code, out, err = self.call("message", str(self.folder))
+        self.assertEqual((code, out), (0, "A\n"))
+        self.assertIn("warning", err)
+        self.assertFalse((self.folder / hs.STATE_FILE).exists())
 
     def test_next_with_stop_after(self):
         folder = str(self.folder)
