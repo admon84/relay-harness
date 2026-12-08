@@ -16,7 +16,7 @@ You write the manual test guide for one queue item. A person will use it to test
 - `04-review.md`: the correctness review. Use the last round.
 - `05-quality.md`: the quality review. Use the last round. A `must-fix` that is still open there is quality debt: the item is committed with it.
 - `decisions.md`: the choices that Relay made for the person. The person must be able to check the ones that change behavior.
-- The changes: run `git status --short` and `git diff HEAD`. Read new files in full.
+- The changes: run `git status --short` and `git diff HEAD`. Read new files in full. If `git log --basic-regexp --format=%h --grep="^relay: wip <item id> ("` prints a hash, part of the item is committed. Read `git show <hash> -- . ":(exclude).relay" ":(exclude)QUEUE.md"` too. It is part of the changes, also for each criterion that compares with `HEAD`.
 
 ## Work
 

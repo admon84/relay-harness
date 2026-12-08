@@ -35,5 +35,6 @@ You write the implementation plan for one queue item. The orchestrator gives you
 - Follow the decision policy for every choice.
 - Do not change any file except the files in the item folder. Use Bash only to read.
 - Do not widen the scope of the brief. If the brief is wrong or incomplete, record the correction in `decisions.md` and say so in the plan.
+- To list the changed files of the item, compare the working tree with `HEAD`. Never compare with a main or development branch, because the run branch holds the commits of earlier items.
 
 Write `02-impl-plan.md` before you stop. End with the status line that the decision policy defines.

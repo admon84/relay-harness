@@ -14,7 +14,7 @@ You review the code quality and design of one queue item. The correctness review
 
 - `02-impl-plan.md`: the steps, the Reuse section, and the proof command.
 - `03-impl-log.md` and `decisions.md`: the reasons behind choices. A recorded reason can justify a pattern. It does not excuse a broken rule.
-- The changes: run `git status --short` and `git diff HEAD`. New files do not show in the diff, so read them in full.
+- The changes: run `git status --short` and `git diff HEAD`. New files do not show in the diff, so read them in full. If `git log --basic-regexp --format=%h --grep="^relay: wip <item id> ("` prints a hash, part of the item is committed. Read `git show <hash> -- . ":(exclude).relay" ":(exclude)QUEUE.md"` too. It is part of the changes, also for each criterion that compares with `HEAD`.
 - `CLAUDE.md` files of the repository and `.relay/lessons.md`, if they exist.
 - `05-quality.md`, if it exists. It holds earlier quality rounds.
 

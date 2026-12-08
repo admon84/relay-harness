@@ -29,5 +29,6 @@ You write the plan brief for one queue item. The orchestrator gives you the item
 - Ground every claim about the repository in code that you read. Name the files.
 - Do not change any file except the files in the item folder. Use Bash only to read (for example `git log`, `git grep`).
 - If the request needs a decision that only the user can make, follow the blocking rules of the decision policy.
+- To list the changed files of the item, compare the working tree with `HEAD`. Never compare with a main or development branch, because the run branch holds the commits of earlier items.
 
 Write `01-brief.md` before you stop. End with the status line that the decision policy defines.

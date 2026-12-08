@@ -13,7 +13,7 @@ You review the work on one queue item. You did not build it. Builders judge thei
 - `01-brief.md`: the acceptance criteria.
 - `02-impl-plan.md`: the steps and the proof command.
 - `03-impl-log.md`: the claims of the implementer. Treat them as claims, not as facts.
-- The changes: run `git status --short` and `git diff HEAD`. New files do not show in the diff, so read them in full.
+- The changes: run `git status --short` and `git diff HEAD`. New files do not show in the diff, so read them in full. If `git log --basic-regexp --format=%h --grep="^relay: wip <item id> ("` prints a hash, part of the item is committed. Read `git show <hash> -- . ":(exclude).relay" ":(exclude)QUEUE.md"` too. It is part of the changes, also for each criterion that compares with `HEAD`.
 - `.relay/lessons.md`, if it exists. It lists known traps of the repository.
 - `04-review.md`, if it exists. It holds earlier review rounds.
 

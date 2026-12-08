@@ -10,6 +10,8 @@ These changes come from faults that real runs showed.
 - The implementer can no longer report `STATUS: done` while the proof command fails. It repairs a stale test with a test-only edit, and it blocks the item for any other older failure. Before, it had no path for an older failure, and the decision policy permitted no block for it. The decision policy now has that block case.
 - Before its first edit, the implementer runs each test command of the proof command by itself and records the results under `## Baseline` in `03-impl-log.md`. The record shows which failures are older than the change. It skips this in fix and refactor rounds.
 - Neither change to the implementer is tested by a real run.
+- The brief writer and the plan writer now compare the changed files with `HEAD`, not with a main branch. The run branch holds the commits of earlier items.
+- The reviewer, the quality reviewer, and the test guide writer now also read the work-in-progress commit of an item. After `--stop-after impl`, `git diff HEAD` showed them none of the committed code. A unit test runs the search on a temporary git repository. Not tested by a real run.
 
 ## 0.7.0 - 2026-12-07 (public release)
 
