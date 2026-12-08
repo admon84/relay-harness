@@ -114,6 +114,7 @@ If you handled at least one item:
 
 1. Run `STATE report --run-id <run id> --branch <branch> --items <handled ids, comma-separated> --out .relay/runs/<run id>/RUN-REPORT.md`. Add `--paused` if the run stopped for a pause request.
 2. Run `git add .relay QUEUE.md`, then `git commit` with the message `relay: run report <run id>`.
-3. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. Read the `Quality debt` and `Process proposals` sections of `RUN-REPORT.md`, if they exist. Name the items with quality debt, and give the number of prompt proposals. If the run paused, say so, and say that `/relay:run` continues with the next item. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed.
+3. Run `relay-script proposals import`. It adds the proposals of this repository to the list that all repositories share. If it fails, show its error in your final message and continue. The report stays as it is.
+4. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. Read the `Quality debt` and `Process proposals` sections of `RUN-REPORT.md`, if they exist. Name the items with quality debt, give the number of prompt proposals, and say that `/relay:proposals` shows the open ones. If the run paused, say so, and say that `/relay:run` continues with the next item. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed.
 
 If you handled no items, say that the queue has nothing to run.

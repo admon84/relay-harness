@@ -284,7 +284,7 @@ def write_text(path: Path, text: str) -> None:
         raise
 
 
-def _print_json(value: object) -> None:
+def print_json(value: object) -> None:
     print(json.dumps(value, indent=2, ensure_ascii=False))
 
 
@@ -317,29 +317,29 @@ def build_parser() -> argparse.ArgumentParser:
 def _clean(args: argparse.Namespace, text: str) -> None:
     new_text, blocks = clean_done(text)
     if not blocks:
-        _print_json({"removed": 0, "archive": None})
+        print_json({"removed": 0, "archive": None})
         return
     archive = args.archive or args.file.resolve().parent / DEFAULT_ARCHIVE_FILE
     entry = format_archive_entry(blocks, date.today())
     # Archive first: a crash between the two writes then duplicates items and loses none.
     write_text(archive, read_queue(archive) + entry)
     write_text(args.file, new_text)
-    _print_json({"removed": len(blocks), "archive": str(archive)})
+    print_json({"removed": len(blocks), "archive": str(archive)})
 
 
 def run(args: argparse.Namespace) -> None:
     text = read_queue(args.file)
     if args.command == "list":
-        _print_json([item.to_json() for item in parse_items(split_lines(text))])
+        print_json([item.to_json() for item in parse_items(split_lines(text))])
     elif args.command == "next":
         skip = frozenset(part for part in args.skip.split(",") if part)
         item = next_item(parse_items(split_lines(text)), skip)
-        _print_json(item.to_json() if item else None)
+        print_json(item.to_json() if item else None)
     elif args.command == "start":
         new_text, item = start_item(text, args.line, date.today())
         if new_text != text:
             write_text(args.file, new_text)
-        _print_json(item.to_json())
+        print_json(item.to_json())
     elif args.command == "finish":
         write_text(args.file, finish_item(text, args.id, args.status))
     elif args.command == "add":

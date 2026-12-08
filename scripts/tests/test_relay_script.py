@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 WRAPPER = Path(__file__).resolve().parents[2] / "bin" / "relay-script"
 SH = shutil.which("sh")
@@ -44,6 +45,13 @@ class RelayScriptTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([item["title"] for item in json.loads(result.stdout)], ["One item"])
+
+    def test_runs_the_proposals_script(self):
+        with patch.dict(os.environ, {"RELAY_PROPOSALS_FILE": str(self.root / "proposals.json")}):
+            result = self.run_wrapper("proposals", "list")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), [])
 
     def test_rejects_an_unknown_script(self):
         result = self.run_wrapper("other")

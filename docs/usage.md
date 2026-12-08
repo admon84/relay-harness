@@ -12,6 +12,8 @@ Relay keeps all of its other files in that same project:
 - `.relay/config.json` holds optional settings for the project.
 - `.relay/lessons.md` holds the traps of the project that Relay learned. Each item can add up to three. You can edit or delete entries.
 
+One file is outside the project: the list of prompt proposals, `~/.claude/relay/proposals.json`. All projects share it.
+
 Two projects never share a queue or a `.relay` folder. You install the Relay plugin once, and it works in every project.
 
 ## Set up a project
@@ -53,6 +55,7 @@ Relay chooses the recommended option for every open question. A vague item gives
 | `/relay:status` | Show the queue and the next stage of each item. |
 | `/relay:clean` | Move all done items out of `QUEUE.md` into `.relay/queue-archive.md`. |
 | `/relay:pause` | Stop the active run after its current item. `--cancel` withdraws the request. |
+| `/relay:proposals` | Show the open prompt proposals, and record your decisions. `--all` shows the decided ones too. |
 
 For a run without you at the keyboard, run this command in the project root:
 
@@ -112,7 +115,7 @@ If you stop a run, run `/relay:run` again. Each item continues from the last sta
 1. Read `.relay/runs/<run id>/RUN-REPORT.md`. It lists each item, its commit, and any blocked question.
 2. Check out the run branch and test each item with its `06-manual-test.md`.
 3. For each item in the Quality debt section of the report, read the last round of its `05-quality.md`. Fix the debt, or accept it.
-4. Read the Process proposals section of the report. Relay never changes its own prompts. To accept a proposal, edit the prompt in the Relay repository and log the change in its `docs/changelog.md`.
+4. Read the Process proposals section of the report. Relay never changes its own prompts. To accept a proposal, edit the prompt in the Relay repository and log the change in its `docs/changelog.md`. Then record the decision with `/relay:proposals`.
 5. Read `decisions.md` of each item. It lists every choice that Relay made for you. If a choice is wrong, fix the code or open a new item.
 6. Merge the run branch yourself. To remove one item, run `git revert <commit>`.
 7. Leave the tested items in `QUEUE.md` for now. When the queue gets long, run `/relay:clean`. It moves every done item, with its details, to `.relay/queue-archive.md`. Relay never reads the archive, and the files in `.relay/items/` stay as they are. `/relay:status` tells you when more than 20 items are done.
@@ -124,6 +127,21 @@ To retry a blocked item, take these steps:
 3. In `QUEUE.md`, change `[!]` to `[ ]`.
 
 The next run moves `blocked.md` to `blocked.previous.md`, and every stage agent reads it as a decision from you. The retry keeps the brief and the plan and builds the code again. If you changed the item text in `QUEUE.md`, Relay reads the new text.
+
+## Prompt proposals
+
+Each run adds the proposals of its project to one list, `~/.claude/relay/proposals.json`. To use another file, set the environment variable `RELAY_PROPOSALS_FILE`. `/relay:proposals` shows the list. It suggests which entries ask for the same change, and it merges them after you agree.
+
+You can also run these commands in a Claude Code session:
+
+| Command | Effect |
+|---|---|
+| `relay-script proposals import --root <project>` | Add the proposals of all retros of a project. A second import adds nothing. |
+| `relay-script proposals list` | Show the open proposals as JSON. `--all` shows all of them. |
+| `relay-script proposals merge <id> <into id>` | Move the sources of one entry into another entry. |
+| `relay-script proposals set <id> applied --note '<text>'` | Record your decision: `open`, `applied`, or `rejected`. |
+
+The import joins two proposals only if the file and the text are equal. A new source for a decided entry does not open the entry again. The list exists on one computer and has no version history. If two runs import at the same time, one write can get lost. A new import restores a lost proposal, but not a lost decision.
 
 ## Limits
 

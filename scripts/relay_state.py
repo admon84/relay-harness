@@ -514,10 +514,6 @@ def _items_by_id(queue_file: Path) -> dict[str, rq.Item]:
     return {item.id: item for item in items if item.id}
 
 
-def _print_json(value: object) -> None:
-    print(json.dumps(value, indent=2, ensure_ascii=False))
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -585,14 +581,14 @@ def run(args: argparse.Namespace) -> None:
         rows = [collect_report_row(by_id[item_id], items_dir) for item_id in ids]
         rq.write_text(args.out, render_report(args.run_id, args.branch, rows, args.paused))
     elif args.command == "status":
-        _print_json(queue_status(args.queue, _split_ids(args.items), args.stop_after))
+        rq.print_json(queue_status(args.queue, _split_ids(args.items), args.stop_after))
     elif args.command == "pause":
         flag = _project_root(args.queue) / PAUSE_FILE
         if args.clear:
-            _print_json({"was_requested": clear_pause(flag)})
+            rq.print_json({"was_requested": clear_pause(flag)})
         else:
             request_pause(flag)
-            _print_json({"pause_requested": True})
+            rq.print_json({"pause_requested": True})
     else:
         run_item_command(args)
 
@@ -600,10 +596,10 @@ def run(args: argparse.Namespace) -> None:
 def run_item_command(args: argparse.Namespace) -> None:
     state = read_state(args.folder)
     if args.command == "next":
-        _print_json(next_step(state, args.stop_after).to_json())
+        rq.print_json(next_step(state, args.stop_after).to_json())
         return
     if args.command == "show":
-        _print_json(state.to_json())
+        rq.print_json(state.to_json())
         return
     if args.command == "done":
         state = mark_done(state, args.stage)
