@@ -13,6 +13,7 @@ These changes come from faults that real runs showed.
 - The brief writer and the plan writer now compare the changed files with `HEAD`, not with a main branch. The run branch holds the commits of earlier items.
 - The reviewer, the quality reviewer, and the test guide writer now also read the work-in-progress commit of an item. After `--stop-after impl`, `git diff HEAD` showed them none of the committed code. A unit test runs the search on a temporary git repository. Not tested by a real run.
 - Tests must now test something. The plan names, for each test, the code path and the code change that makes it fail. The brief writer, the plan writer, and the reviewer require that a filtered test run selects at least one test, because an empty filter exits 0. A criterion for a main path must expect a result that a fallback path cannot give. The plan template has the new columns Code path and Fails if. Not tested by a real run. To see the effect, read the new columns and the test counts in `04-review.md` of later items.
+- The brief writer and the plan writer now write a first draft early, and rewrite it once. The brief writer reached its turn limit once with no file. An item still blocks in that case, but the next try starts from the draft. Not tested by a real run.
 
 ## 0.7.0 - 2026-12-07 (public release)
 

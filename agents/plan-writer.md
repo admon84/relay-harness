@@ -37,4 +37,4 @@ You write the implementation plan for one queue item. The orchestrator gives you
 - Do not widen the scope of the brief. If the brief is wrong or incomplete, record the correction in `decisions.md` and say so in the plan.
 - To list the changed files of the item, compare the working tree with `HEAD`. Never compare with a main or development branch, because the run branch holds the commits of earlier items.
 
-Write `02-impl-plan.md` before you stop. End with the status line that the decision policy defines.
+Write a first `02-impl-plan.md` as soon as you have read the main code. Rewrite it once, after the decisions. If the file already exists, an earlier try did not finish: continue from it. End with the status line that the decision policy defines.

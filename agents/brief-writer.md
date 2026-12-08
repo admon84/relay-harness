@@ -31,4 +31,4 @@ You write the plan brief for one queue item. The orchestrator gives you the item
 - If the request needs a decision that only the user can make, follow the blocking rules of the decision policy.
 - To list the changed files of the item, compare the working tree with `HEAD`. Never compare with a main or development branch, because the run branch holds the commits of earlier items.
 
-Write `01-brief.md` before you stop. End with the status line that the decision policy defines.
+Write a first `01-brief.md` as soon as you have read the main code. Rewrite it once, after the decisions. If the file already exists, an earlier try did not finish: continue from it. End with the status line that the decision policy defines.
