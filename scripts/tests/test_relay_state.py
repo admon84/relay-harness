@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import relay_instructions as ri  # noqa: E402
 import relay_queue as rq  # noqa: E402
 import relay_state as hs  # noqa: E402
 
@@ -326,10 +327,14 @@ def make_item(mark=" ", item_id=None, title="Do a thing"):
 
 
 class DryRunTests(unittest.TestCase):
-    SETTINGS = {name: ("sonnet", "high") for name in hs.AGENT_BY_STAGE.values()}
+    SETTINGS = {name: ("sonnet", "high") for name in (*hs.AGENT_BY_STAGE.values(), hs.HOOK_AGENT)}
+    BOTH_HOOKS = {ri.AFTER_RUN: "Merge.", ri.BEFORE_RUN: "Fetch."}
+
+    def render(self, entries, instructions=None):
+        return hs.render_dry_run(entries, self.SETTINGS, instructions or {})
 
     def test_lists_remaining_stages_with_models(self):
-        text = hs.render_dry_run([(make_item(), hs.ItemState())], self.SETTINGS)
+        text = self.render([(make_item(), hs.ItemState())])
         self.assertIn("(new) [queued] Do a thing", text)
         self.assertIn("brief       brief-writer       sonnet/high", text)
         self.assertIn("test_guide  test-guide-writer", text)
@@ -339,12 +344,28 @@ class DryRunTests(unittest.TestCase):
 
     def test_resumed_item_lists_only_remaining_stages(self):
         item = make_item("~", "x")
-        text = hs.render_dry_run([(item, hs.ItemState(completed=("brief", "plan")))], self.SETTINGS)
+        text = self.render([(item, hs.ItemState(completed=("brief", "plan")))])
         self.assertNotIn("brief-writer", text)
         self.assertIn("implementer", text)
 
     def test_empty_queue_message(self):
-        self.assertIn("Nothing to run", hs.render_dry_run([], self.SETTINGS))
+        self.assertIn("Nothing to run", self.render([]))
+
+    def test_hook_points_stand_before_and_after_the_items(self):
+        lines = self.render([(make_item(), hs.ItemState())], self.BOTH_HOOKS).splitlines()
+        self.assertEqual(lines[0], "Before run    hook-runner        sonnet/high")
+        self.assertEqual(lines[1], "(new) [queued] Do a thing")
+        self.assertLess(lines.index("After run     hook-runner        sonnet/high"), lines.index(""))
+
+    def test_hook_point_without_text_is_not_listed(self):
+        text = self.render([(make_item(), hs.ItemState())], {ri.AFTER_RUN: "Merge."})
+        self.assertNotIn(ri.BEFORE_RUN, text)
+        self.assertIn(ri.AFTER_RUN, text)
+
+    def test_empty_queue_lists_only_the_before_run_step(self):
+        text = self.render([], self.BOTH_HOOKS)
+        self.assertIn(ri.BEFORE_RUN, text)
+        self.assertNotIn(ri.AFTER_RUN, text)
 
 
 class ReportTests(unittest.TestCase):
@@ -579,13 +600,23 @@ class StatusTests(unittest.TestCase):
 
 
 class RunSkillContractTests(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[2]
+
+    def skill_text(self):
+        return (self.ROOT / "skills" / "run" / "SKILL.md").read_text(encoding="utf-8")
+
     def test_agent_prompt_starts_with_the_item_folder(self):
         # The status panel reads the current item id from this prompt.
-        skill = Path(__file__).resolve().parents[2] / "skills" / "run" / "SKILL.md"
         self.assertIn(
-            "The prompt for every agent is `Item folder: <absolute path of the item folder>`",
-            skill.read_text(encoding="utf-8"),
+            "The prompt for every stage agent is `Item folder: <absolute path of the item folder>`",
+            self.skill_text(),
         )
+
+    def test_hook_agent_has_the_name_that_the_skill_and_the_dry_run_use(self):
+        self.assertTrue((self.ROOT / "agents" / f"{hs.HOOK_AGENT}.md").is_file())
+        self.assertIn(f"relay:{hs.HOOK_AGENT}", self.skill_text())
+        for hook in ri.HOOK_POINTS:
+            self.assertIn(f"`{hook}`", self.skill_text())
 
 
 class CommandLineTests(unittest.TestCase):
@@ -663,6 +694,20 @@ class CommandLineTests(unittest.TestCase):
         self.assertLess(out.index("2026-12-06-a"), out.index("(new)"))  # in-progress first
         self.assertEqual(self.queue.read_bytes(), before)
         self.assertFalse((self.root / ".relay" / "items" / "2026-12-06-a" / hs.STATE_FILE).exists())
+
+    def test_dry_run_reads_the_instructions_next_to_the_queue(self):
+        path = self.root / ri.INSTRUCTIONS_FILE
+        path.parent.mkdir(parents=True)
+        path.write_text("## After run\nMerge.\n", encoding="utf-8")
+        args = ("dry-run", "--queue", str(self.queue), "--agents", str(self.root / "agents"))
+        code, out, _ = self.call(*args)
+        self.assertEqual(code, 0)
+        self.assertIn("After run     hook-runner", out)
+
+        path.write_text("## Later\n", encoding="utf-8")
+        code, _, err = self.call(*args)
+        self.assertEqual(code, 1)
+        self.assertIn("not a hook point", err)
 
     def test_report_writes_the_file(self):
         out_path = self.root / ".relay" / "runs" / "r" / "RUN-REPORT.md"

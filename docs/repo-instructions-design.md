@@ -1,6 +1,6 @@
 # Repository instructions: design
 
-Status: proposed for 0.10.0. Nothing is built.
+Status: built in 0.10.0. No real run tested it.
 
 ## Goal
 
@@ -30,6 +30,7 @@ The file has these rules:
 - The text under a heading is free Markdown. `###` headings stay part of that text.
 - Text above the first `##` heading is a note for people. Relay ignores it.
 - An unknown or repeated `##` heading stops the run at its start. A typing error must not silently skip a step.
+- A code fence without an end also stops the run, because it hides each later heading.
 
 ## Run behavior
 
@@ -54,8 +55,9 @@ Relay reads the file once, at the start of the run. An item that changes the fil
 A new agent, `relay:hook-runner`, runs one hook point with a fresh context. The orchestrator still does no work itself. The agent gets these inputs:
 
 - the text of the section
-- the run branch name
-- for `After run`, the path of `RUN-REPORT.md`
+- for `After run`, the run branch name and the path of `RUN-REPORT.md`
+
+`Before run` gets no run branch name, because the branch does not exist yet.
 
 The agent ends with `STATUS: done` or `STATUS: blocked - <reason>`.
 

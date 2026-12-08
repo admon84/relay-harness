@@ -15,6 +15,7 @@ import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+import relay_instructions as ri
 import relay_queue as rq
 
 STATE_FILE = "state.json"
@@ -35,6 +36,7 @@ AGENT_BY_STAGE = {
     "test_guide": "test-guide-writer",
     "retro": "retro-writer",
 }
+HOOK_AGENT = "hook-runner"
 QUALITY_FILE = "05-quality.md"
 MANUAL_TEST_FILE = "06-manual-test.md"
 RETRO_FILE = "07-retro.md"
@@ -427,16 +429,28 @@ def load_agent_settings(agents_dir: Path) -> dict[str, tuple[str, str]]:
     }
 
 
-def render_dry_run(entries: list[tuple[rq.Item, ItemState]], settings: dict[str, tuple[str, str]]) -> str:
+def _dry_run_line(label: str, agent: str, settings: dict[str, tuple[str, str]]) -> str:
+    model, effort = settings.get(agent, ("unknown", "unknown"))
+    return f"{label:<13} {agent:<18} {model}/{effort}"
+
+
+def render_dry_run(
+    entries: list[tuple[rq.Item, ItemState]],
+    settings: dict[str, tuple[str, str]],
+    instructions: dict[str, str],
+) -> str:
+    hook_lines = {hook: _dry_run_line(hook, HOOK_AGENT, settings) for hook in instructions}
+    lines = [hook_lines[ri.BEFORE_RUN]] if ri.BEFORE_RUN in hook_lines else []
+    # A run without items still does its "Before run" step, but not its "After run" step.
     if not entries:
-        return "Nothing to run: no queued or in-progress items.\n"
-    lines = []
+        return "\n".join(lines + ["Nothing to run: no queued or in-progress items."]) + "\n"
     for item, state in entries:
         lines.append(f"{item.id or '(new)'} [{item.status}] {item.title}")
-        for stage in remaining_stages(state):
-            agent = AGENT_BY_STAGE[stage]
-            model, effort = settings.get(agent, ("unknown", "unknown"))
-            lines.append(f"  {stage:<11} {agent:<18} {model}/{effort}")
+        lines += [
+            _dry_run_line(f"  {stage}", AGENT_BY_STAGE[stage], settings) for stage in remaining_stages(state)
+        ]
+    if ri.AFTER_RUN in hook_lines:
+        lines.append(hook_lines[ri.AFTER_RUN])
     lines.append("")
     for spec in LOOPS:
         lines.append(
@@ -620,9 +634,10 @@ def _project_root(queue_file: Path) -> Path:
 def run(args: argparse.Namespace) -> None:
     if args.command == "dry-run":
         items = rq.parse_items(rq.split_lines(rq.read_queue(args.queue)))
-        items_dir = _project_root(args.queue) / ITEMS_DIR
-        entries = [(item, read_state(items_dir / (item.id or ""))) for item in rq.pending_items(items)]
-        print(render_dry_run(entries, load_agent_settings(args.agents)), end="")
+        root = _project_root(args.queue)
+        entries = [(item, read_state(root / ITEMS_DIR / (item.id or ""))) for item in rq.pending_items(items)]
+        instructions = ri.read_instructions(root / ri.INSTRUCTIONS_FILE)
+        print(render_dry_run(entries, load_agent_settings(args.agents), instructions), end="")
     elif args.command == "report":
         by_id = _items_by_id(args.queue)
         ids = _split_ids(args.items)
@@ -683,7 +698,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         run(args)
-    except (StateError, rq.QueueError) as error:
+    except (StateError, rq.QueueError, ri.InstructionsError) as error:
         print(f"relay_state.py: {error}", file=sys.stderr)
         return 1
     return 0

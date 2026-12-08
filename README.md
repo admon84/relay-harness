@@ -29,7 +29,7 @@ claude plugin install relay@relay-harness
 ## Use
 
 1. Add an item with `/relay:add <description>`, or edit `QUEUE.md` in the target repository.
-2. Process the queue with `/relay:run`. Options: `--max N` limits the number of items, `--dry-run` prints the stages and models without a model call, and `--stop-after brief|plan|impl` stops each item after that stage so that you can read the artifacts first. The next run continues from the stored stage.
+2. Process the queue with `/relay:run`. Options: `--max N` limits the number of items, `--dry-run` prints the stages, models, and hook points without a model call, and `--stop-after brief|plan|impl` stops each item after that stage so that you can read the artifacts first. The next run continues from the stored stage.
 3. Check the queue with `/relay:status`.
 4. To stop a run after the item that it is working on, run `/relay:pause` in another session in the same repository. `/relay:pause --cancel` withdraws the request.
 5. See the prompt proposals of all repositories with `/relay:proposals`, and record your decision on each one.
@@ -37,6 +37,8 @@ claude plugin install relay@relay-harness
 The run creates the branch `relay/run-<date>-<n>` and makes one commit for each finished item, with a message that describes the code change. It never pushes. Artifacts for each item are in `.relay/items/<id>/`. The run report is `.relay/runs/<run id>/RUN-REPORT.md`. It connects each item to its commit hash.
 
 Each item goes through brief, plan, implementation, review, quality review, a manual test guide, and a retro. A failed review sends the item back to the implementer, two fix rounds at most. After that the item is blocked. A failed quality review sends the item back for a refactor, two rounds at most. After that the item is committed, and the open findings are reported as quality debt. The retro adds lessons to `.relay/lessons.md`, which later stages read, and proposes Relay prompt changes. The run report holds them, and so does one list in `~/.claude/relay/` that all repositories share.
+
+A project can add its own steps before and after a run, in `.relay/instructions.md`. For example, one step merges the run branch into your development branch. `docs/usage.md` gives the format and the limits.
 
 ## Status panel
 
@@ -107,10 +109,11 @@ To check the TypeScript types, first start `claude --plugin-dir .` once in this 
 - `types/` declares the values that the status panel keeps for a session.
 - `skills/` holds the `add`, `run`, `status`, `clean`, `pause`, `proposals`, `decision-policy`, and `quality-rubric` skills. The quality rubric is the one definition of the code quality bar. The plan writer, the implementer, and the quality reviewer preload it.
 - `agents/` holds the stage agents.
-- `bin/relay-script` runs the three scripts with `python3` or `python`. The skills call it.
+- `bin/relay-script` runs the four scripts with `python3` or `python`. The skills call it.
 - `scripts/relay_queue.py` is the only code that writes `QUEUE.md`.
 - `scripts/relay_state.py` holds the stage order, the review and quality loops, the dry run, the run report, and the `status` output for the panel. It is the only code that writes `state.json`.
 - `scripts/relay_proposals.py` is the only code that writes the proposal list.
+- `scripts/relay_instructions.py` reads `.relay/instructions.md` and rejects bad headings.
 - `templates/` holds the section skeletons for the artifacts.
 - `docs/changelog.md` records each change to a prompt, and why.
 
@@ -133,6 +136,7 @@ These parts are not tested on a real item:
 - the 0.8.0 changes to the stage prompts and the run skill
 - the 0.9.0 commit messages, and the review of a work-in-progress commit by its stored hash
 - the current layout of the status panel, in a terminal or in Claude Desktop
+- the project instructions of 0.10.0, and the status panel during their steps
 - the install from GitHub
 - macOS and Linux
 

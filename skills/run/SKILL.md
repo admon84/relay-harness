@@ -34,6 +34,22 @@ STATE = relay-script state
 
 `<folder>` means the item folder `.relay/items/<id>` in the repository root.
 
+## Project instructions
+
+A project can add its own steps in `.relay/instructions.md`, at the hook points `Before run` and `After run`. To run the step of a hook point, start `relay:hook-runner` with this prompt:
+
+```
+Hook point: <Before run or After run>
+Run branch: <branch>
+Run report: <absolute path of RUN-REPORT.md>
+Instructions:
+<the text of the hook point, unchanged>
+```
+
+Leave out the `Run branch` and `Run report` lines for `Before run`, because neither exists yet.
+
+Read the last line of the reply. `STATUS: done` is a success. `STATUS: blocked - <reason>`, a missing status line, or an agent error means that the step failed. Never do or repair a step yourself.
+
 ## Step 0: Dry run
 
 If `--dry-run` is set, run `STATE dry-run --agents "${CLAUDE_PLUGIN_ROOT}/agents"`. Show its output to the user. Stop here. Do not run any other command.
@@ -41,11 +57,15 @@ If `--dry-run` is set, run `STATE dry-run --agents "${CLAUDE_PLUGIN_ROOT}/agents
 ## Step 1: Prepare the repository
 
 1. Run `git status --porcelain -- . ":(exclude)QUEUE.md" ":(exclude).relay"`. If it prints anything, stop and tell the user to commit, stash, or discard those changes. Do not continue.
-2. Run `git branch --show-current`.
+2. Run `relay-script instructions`. It prints a JSON object that holds the text of each hook point that has one. If it exits with an error, show the error and stop. Do not run it again: this text applies to the whole run, also if an item changes the file.
+3. Run `STATE pause --clear`. A pause request from before this run does not apply to it.
+4. If the object has `Before run`, run that step.
+   - If it fails, tell the user the reason and the current branch. Stop, and start no item.
+   - Then repeat the `git status` command of step 1. If it prints anything, stop and tell the user that the `Before run` step left those changes.
+5. Run `git branch --show-current`.
    - If the branch name starts with `relay/run-`, stay on it.
    - Otherwise create and switch to `relay/run-<YYYY-MM-DD>-<n>`. Use `git branch --list "relay/run-<YYYY-MM-DD>-*"` to count existing branches. `n` is that count plus one.
-3. The run id is the branch name without the `relay/run-` prefix.
-4. Run `STATE pause --clear`. A pause request from before this run does not apply to it.
+6. The run id is the branch name without the `relay/run-` prefix.
 
 ## Step 2: Process items
 
@@ -78,7 +98,7 @@ Run `STATE next <folder>`, adding `--stop-after <stage>` if the user gave it. It
 | `blocked` | Go to "Block the item". Use `reason` as the reason. |
 | `stop` | Go to "Stop the item". |
 
-The prompt for every agent is `Item folder: <absolute path of the item folder>` and nothing else, except the fix and refactor round lines above. `<n>` is the number of rounds so far plus one: `fix_rounds` for a fix round, `refactor_rounds` for a refactor round. Read it from `STATE show <folder>`.
+The prompt for every stage agent is `Item folder: <absolute path of the item folder>` and nothing else, except the fix and refactor round lines above. `<n>` is the number of rounds so far plus one: `fix_rounds` for a fix round, `refactor_rounds` for a refactor round. Read it from `STATE show <folder>`.
 
 After an agent returns, read the last line of its reply.
 
@@ -115,6 +135,9 @@ If you handled at least one item:
 1. Run `STATE report --run-id <run id> --branch <branch> --items <handled ids, comma-separated> --out .relay/runs/<run id>/RUN-REPORT.md`. Add `--paused` if the run stopped for a pause request.
 2. Run `git add .relay QUEUE.md`, then `git commit` with the message `Add run report`.
 3. Run `relay-script proposals import`. It adds the proposals of this repository to the list that all repositories share. If it fails, show its error in your final message and continue. The report stays as it is.
-4. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. Read the `Quality debt` and `Process proposals` sections of `RUN-REPORT.md`, if they exist. Name the items with quality debt, give the number of prompt proposals, and say that `/relay:proposals` shows the open ones. If the run paused, say so, and say that `/relay:run` continues with the next item. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed.
+4. Read the `Quality debt` and `Process proposals` sections of `RUN-REPORT.md`, if they exist. Read them now, because the next step can switch to a branch that does not have the report.
+5. If the instructions have `After run` and the user did not give `--stop-after`, run that step. A paused run and a run with blocked items run it too. With `--stop-after`, the branch can hold code that no review passed.
+6. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. Name the items with quality debt, give the number of prompt proposals, and say that `/relay:proposals` shows the open ones. If the run paused, say so, and say that `/relay:run` continues with the next item. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed.
+7. If the instructions have `After run`, also say what happened to that step: done, failed with its reason, or skipped because of `--stop-after`. A failed step does not change the item commits. If the step ran, give the current branch from `git branch --show-current`.
 
-If you handled no items, say that the queue has nothing to run.
+If you handled no items, say that the queue has nothing to run, and do not run the `After run` step.

@@ -2,6 +2,19 @@
 
 Record each change to a prompt, and why. Start each entry with the plugin version and the date.
 
+## 0.10.0 - 2026-12-07 (project instructions)
+
+No real run tested these changes.
+
+- A project can add the steps `Before run` and `After run` in `.relay/instructions.md`. Before, you typed such a request by hand after each run. The design is in `docs/repo-instructions-design.md`.
+- The new agent `relay:hook-runner` does one step with a fresh context. Its limits forbid a push, a commit to `main` or `master`, and discarded work.
+- The new `scripts/relay_instructions.py` reads the file and rejects an unknown heading, a repeated heading, and an open code fence. The script has unit tests.
+- The run skill reads the file once and runs the agent at both hook points. It reads the run report sections before `After run`, because that step can switch branches.
+- The run skill now clears an old pause request before `Before run`, so that a request made during that step stays.
+- The dry run lists the hook points that have text. It has unit tests.
+- The status panel did not change. A real run must confirm that it shows the new agent.
+- Raised the plugin version to 0.10.0.
+
 ## 0.9.0 - 2026-12-07 (commit messages)
 
 No real run tested these changes.
