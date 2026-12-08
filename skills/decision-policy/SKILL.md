@@ -38,6 +38,7 @@ Stop and block the item in only these cases:
 - The work needs a destructive action outside the repository, or a push to a protected branch.
 - The item description is too vague to pick a scope, and each scope gives a different product.
 - A dependency on another queue item is missing.
+- The proof command fails, and you cannot make it pass inside the rules of your stage.
 
 To block the item, take these steps:
 

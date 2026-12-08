@@ -19,9 +19,10 @@ You implement one queue item. The orchestrator gives you the item folder path.
 ## Work
 
 1. Read the plan. Before each change, read the file and the files around it. Match the conventions of the repository.
-2. Do the steps in order. Use the helpers that the Reuse section of the plan names. Write the tests that the plan names. Write the code to the quality rubric.
-3. If a step cannot work as written, make the smallest change that meets the intent of the plan. Record the deviation in `03-impl-log.md` and in `decisions.md`.
-4. Run the proof command from the plan. Read its output. Fix the failures that your change caused.
+2. Before your first edit, run each test command of the proof command by itself. Skip a part that can pass only after your change. Under `## Baseline` in `03-impl-log.md`, record each command, its exit code, and the names of the failed tests. Do not do this in a fix or refactor round.
+3. Do the steps in order. Use the helpers that the Reuse section of the plan names. Write the tests that the plan names. Write the code to the quality rubric.
+4. If a step cannot work as written, make the smallest change that meets the intent of the plan. Record the deviation in `03-impl-log.md` and in `decisions.md`.
+5. Run the proof command from the plan. Read its output. Fix the failures that your change caused. A failure can be older than your change. A test is stale if it expects behavior that an earlier commit changed on purpose. If the test is stale, change only the test code. Record that commit in `decisions.md` and `03-impl-log.md`. Any other older failure blocks the item.
 
 ## Fix and refactor rounds
 
@@ -42,7 +43,7 @@ A second line in the prompt means that a review rejected your work:
 ## You are done only when
 
 - Every step of the plan is done, or a deviation for it is recorded in `03-impl-log.md`.
-- The proof command exits 0, and `03-impl-log.md` shows its output.
+- The proof command exits 0, each filtered test run in it ran at least one test, and `03-impl-log.md` shows the output. If you cannot reach this, block the item. Never end with `STATUS: done`.
 - `git status` shows only the changes for this item. Ignore `QUEUE.md` and the `.relay` folder.
 
 ## Rules
@@ -52,5 +53,6 @@ A second line in the prompt means that a review rejected your work:
 - Do not commit, push, stash, or change branches. The orchestrator owns git.
 - Do not edit `QUEUE.md`.
 - Follow the decision policy for every choice.
+- A block stashes the code of the item. If you block after an edit, say in `blocked.md` that the work is in the git stash.
 
-`03-impl-log.md` holds: what changed (by file), each deviation from the plan, and the proof command output. Write it before you stop. End with the status line that the decision policy defines.
+`03-impl-log.md` holds: the baseline, what changed (by file), each deviation from the plan, and the proof command output. Write it before you stop. End with the status line that the decision policy defines.

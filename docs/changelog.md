@@ -7,6 +7,9 @@ Record each change to a prompt, and why. Start each entry with the plugin versio
 These changes come from faults that real runs showed.
 
 - The run skill no longer runs `git commit` for an item that has nothing to commit. If the item changes no file and git excludes `.relay/` and `QUEUE.md`, nothing is staged. Before, the orchestrator had to guess what to record. Raised the plugin version to 0.8.0. Not tested by a real run.
+- The implementer can no longer report `STATUS: done` while the proof command fails. It repairs a stale test with a test-only edit, and it blocks the item for any other older failure. Before, it had no path for an older failure, and the decision policy permitted no block for it. The decision policy now has that block case.
+- Before its first edit, the implementer runs each test command of the proof command by itself and records the results under `## Baseline` in `03-impl-log.md`. The record shows which failures are older than the change. It skips this in fix and refactor rounds.
+- Neither change to the implementer is tested by a real run.
 
 ## 0.7.0 - 2026-12-07 (public release)
 
