@@ -4,7 +4,15 @@ Record each change to a prompt, and why. Start each entry with the plugin versio
 
 ## 0.12.0 - 2026-12-09 (item options, not released)
 
-No real run tested these changes. The scripts have tests, and a walk through the action loop with fake agents ran groups, quick items, a review item, both pauses, and a resume. The design is in `docs/queue-options-design.md`.
+The scripts have tests, and a walk through the action loop with fake agents ran groups, quick items, a review item, both pauses, and a resume. The design is in `docs/queue-options-design.md`.
+
+- A real test on 2026-12-09 used a scratch repository and three runs of `/relay:run` on one run branch. The items were a group of one full and one quick item, a quick logging item, and a review of a branch with a planted rounding fault. The three runs cost $3.68 together with two `/relay:add` calls: $1.61, $1.29, $0.58, and $0.20 for the two calls.
+- The first run built the full item of the group and paused, because the item had `pause=after`. The item stayed `[~]` with its worktree. The second run built the quick items, wrote both test guides and the retro of the group, and closed both items. It did not pause again for the first item.
+- The branch review found the planted fault with its line, and the target branch did not change. Each run left a clean main checkout, and no tool call was denied.
+- `/relay:add --quick --pause --group cleanup` and `/relay:add --review <branch>` wrote the right option lines.
+- The second run showed two faults of the run skill. The orchestrator added `--paused` for a `pause=after` item, so the report said "paused on request". It also gave a `Group item folder` line to an implementer. Both instructions are now stricter. The third run had a `pause=after` item, and its report had no such line. No run had a group after the second fix.
+- After the third run, some sentences of the run skill were reworded to pass a writing check. No run used the new wording.
+- The real test did not cover these parts: a retro that reads an earlier item of its group, a bad option, a target that does not exist, a blocked item in a group, `--stop-after` with options, and a plan that a quick item made old.
 
 - A queue item can set options on indented `relay: key=value` lines: `profile`, `target`, `pause`, and `group`. A bad option stops the add or the run. A silent default could start stages that the user did not ask for.
 - The new script command `relay-script state init` stores the options and writes `00-request.md`. Before, the run skill wrote that file. The removal of option lines is now in tested code.
