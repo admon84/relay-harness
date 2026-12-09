@@ -1,6 +1,6 @@
 # Parallel run: design
 
-Status: built in 0.11.0. Build steps 1 to 5 and the target branch are done, and `docs/parallel-run-round-2-design.md` is built too. Three real runs tested the normal path, `--parallel`, the target branch, the scope wait, the plan written again, a stop request, a blocked item, and a budget stop. The changelog lists what it did not reach.
+Status: built in 0.11.0. Build steps 1 to 5 and the target branch are done, and `docs/parallel-run-round-2-design.md` is built too. Five real runs tested the normal path, `--parallel`, the target branch, the scope wait, the plan written again, a conflict, a stop request with `TaskStop`, a blocked item, the loop guard, and a budget stop. The changelog lists what it did not reach.
 
 ## Goal
 
