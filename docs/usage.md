@@ -52,6 +52,28 @@ A new worktree holds only the files that git tracks. It does not have your `.env
 
 Relay never copies a secret file that you did not list. Your commit hooks also run in the worktree. If a hook needs installed packages, the setup command must install them.
 
+## Parallel runs
+
+Relay runs items at the same time if they change different files. The default limit is 3 items. Each item has its own worktree, so the items do not share files.
+
+Before the first item starts, the `relay:scheduler` agent reads the items and the repository. It writes `.relay/runs/<run id>/schedule.json`. For each item, the file says which earlier items it needs, whether it must run alone, and why. An item runs alone if it changes dependency files, lock files, database migrations, or build files, or if the agent cannot judge it. If the schedule is missing or wrong, Relay runs one item at a time and says so.
+
+After the plan, each item writes `scope.json`, the files that it will change. An item waits before its implementation if an earlier item that is still active may change the same files. When the earlier item is on the run branch, the waiting item plans again on the new code.
+
+Items reach the run branch one at a time, in queue order. If the run branch has code that the reviews of an item did not see, an agent tests the item again first.
+
+To change the limit, set `max_parallel` in `.relay/config.json`, or give `--parallel N` for one run. The value must be a whole number from 1 to 5. Relay stops if it is not.
+
+```json
+{
+  "max_parallel": 2
+}
+```
+
+More items at the same time reach the rate limit of your account sooner. Worktrees do not separate ports, databases, or other services on your computer. If your tests share one of them, set `max_parallel` to 1.
+
+If an item that another item needs is blocked, the later item stays queued, and the final message says why.
+
 ## Project instructions
 
 You can give Relay your own steps in plain Markdown, in `.relay/instructions.md`. The file is optional. For example:

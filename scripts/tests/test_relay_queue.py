@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import relay_queue as rq  # noqa: E402
 
 TODAY = date(2026, 12, 6)
+NL = chr(10)
 
 SAMPLE = (
     "# Queue\n"
@@ -137,6 +138,42 @@ class StartTests(unittest.TestCase):
         text = "- [ ] One\r\n- [ ] Two\r\n"
         new_text, _ = rq.start_item(text, 2, TODAY)
         self.assertEqual(new_text, "- [ ] One\r\n- [~] Two  <!-- id: 2026-12-06-two -->\r\n")
+
+
+class AssignIdsTests(unittest.TestCase):
+    def test_gives_ids_to_the_items_of_a_run_and_keeps_every_mark(self):
+        new_text, items = rq.assign_ids(SAMPLE, TODAY)
+        self.assertEqual(
+            [(item.status, item.id) for item in items],
+            [
+                ("in_progress", "2026-12-06-rename-workspace"),
+                ("queued", "2026-12-06-add-a-dark-mode-toggle"),
+                ("queued", "2026-12-06-fix-the-export-button-ignores"),
+            ],
+        )
+        self.assertEqual([item.status for item in items_of(new_text)], [item.status for item in items_of(SAMPLE)])
+
+    def test_the_limit_takes_the_first_items_in_run_order(self):
+        new_text, items = rq.assign_ids(SAMPLE, TODAY, limit=2)
+        self.assertEqual([item.title for item in items][0], "Rename " + chr(34) + "Workspace" + chr(34) + " to " + chr(34) + "Project" + chr(34))
+        self.assertEqual(len(items), 2)
+        self.assertIsNone(items_of(new_text)[1].id)
+
+    def test_start_keeps_an_id_that_assign_made(self):
+        new_text, items = rq.assign_ids(SAMPLE, TODAY)
+        queued = next(item for item in items if item.status == "queued")
+        _, started = rq.start_item(new_text, queued.line, date(2026, 12, 7))
+        self.assertEqual(started.id, queued.id)
+
+    def test_same_titles_get_different_ids(self):
+        text = "- [ ] Same" + NL + "- [ ] Same" + NL
+        _, items = rq.assign_ids(text, TODAY)
+        self.assertEqual([item.id for item in items], ["2026-12-06-same", "2026-12-06-same-2"])
+
+    def test_a_second_call_changes_nothing(self):
+        once, _ = rq.assign_ids(SAMPLE, TODAY)
+        twice, _ = rq.assign_ids(once, date(2026, 12, 9))
+        self.assertEqual(twice, once)
 
 
 class FinishTests(unittest.TestCase):
@@ -315,6 +352,14 @@ class CommandLineTests(unittest.TestCase):
         item_id = json.loads(out)["id"]
         self.assertEqual(self.call("finish", item_id, "--status", "done")[0], 0)
         self.assertIn("- [x] Add a dark mode toggle", self.path.read_text(encoding="utf-8"))
+
+    def test_assign_prints_the_items_of_the_run_with_their_ids(self):
+        code, out = self.call("assign", "--max", "2")
+        self.assertEqual(code, 0)
+        items = json.loads(out)
+        self.assertEqual([item["status"] for item in items], ["in_progress", "queued"])
+        self.assertRegex(items[1]["id"], r"^\d{4}-\d{2}-\d{2}-add-a-dark-mode-toggle$")
+        self.assertIn(f"<!-- id: {items[1]['id']} -->", self.path.read_text(encoding="utf-8"))
 
     def test_add_creates_a_missing_file(self):
         self.path.unlink()

@@ -1,0 +1,605 @@
+#!/usr/bin/env python3
+"""Decide which Relay items run at the same time, and what the run does next.
+
+The rules are pure functions of the queue, the item states, the schedule that the
+scheduler agent wrote, and the scope that each plan wrote. A small run state file
+holds what only the run knows: which items began, and which agents work now. The
+orchestrator can lose its context and continue from the output of `next`.
+
+If Relay is not sure that two items are independent, they run one after the other.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
+
+import relay_queue as rq
+import relay_state as rs
+
+DEFAULT_PARALLEL = 3
+MIN_PARALLEL = 1
+MAX_PARALLEL = 5
+RUNS_DIR = Path(".relay") / "runs"
+SCHEDULE_FILE = "schedule.json"
+SCOPE_FILE = "scope.json"
+# Only one retro writes `.relay/lessons.md` at a time.
+SERIAL_STAGES = ("retro",)
+INTEGRATE_STAGE = "integrate"
+
+_DRIVE = re.compile(r"[A-Za-z]:")
+
+
+class ScheduleError(Exception):
+    """A request that the schedule cannot satisfy. The message is for the user."""
+
+
+# ---- limit -----------------------------------------------------------------
+
+
+def parse_limit(value: object, source: str) -> int:
+    """A parallel limit is a whole number from 1 to 5. Relay never lowers a bad value on its own."""
+    if isinstance(value, bool) or not isinstance(value, int) or not MIN_PARALLEL <= value <= MAX_PARALLEL:
+        raise ScheduleError(f"{source} must be a whole number from {MIN_PARALLEL} to {MAX_PARALLEL}, not {value!r}")
+    return value
+
+
+def read_configured_limit(root: Path) -> int | None:
+    config = root / rs.CONFIG_FILE
+    if not config.exists():
+        return None
+    try:
+        data = json.loads(config.read_text(encoding="utf-8-sig"))
+    except ValueError as error:
+        raise ScheduleError(f"cannot read {config}: {error}") from error
+    if not isinstance(data, dict) or "max_parallel" not in data:
+        return None
+    return parse_limit(data["max_parallel"], f"max_parallel in {config}")
+
+
+def choose_limit(root: Path, flag: int | None) -> int:
+    """The flag replaces the configuration for one run."""
+    if flag is not None:
+        return parse_limit(flag, "--parallel")
+    configured = read_configured_limit(root)
+    return DEFAULT_PARALLEL if configured is None else configured
+
+
+# ---- schedule and scope ----------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Rule:
+    after: tuple[str, ...] = ()  # items that must be on the run branch first
+    exclusive: bool = False  # the item runs alone
+    reason: str = ""
+
+
+def parse_schedule(text: str, ids: list[str]) -> tuple[dict[str, Rule], list[str]]:
+    """Read the schedule of the scheduler agent. The problems are empty if the schedule is usable."""
+    try:
+        data = json.loads(text)
+    except ValueError as error:
+        return {}, [f"{SCHEDULE_FILE} is not JSON: {error}"]
+    entries = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(entries, dict):
+        return {}, [f'{SCHEDULE_FILE} needs an "items" object']
+    problems = [f"{name} is not an item of this run" for name in entries if name not in ids]
+    rules: dict[str, Rule] = {}
+    for position, item_id in enumerate(ids):
+        entry = entries.get(item_id)
+        if not isinstance(entry, dict):
+            problems.append(f"{item_id} has no entry")
+            continue
+        after, exclusive, reason = entry.get("after", []), entry.get("exclusive", False), entry.get("reason")
+        if not isinstance(after, list) or not all(isinstance(name, str) for name in after):
+            problems.append(f"{item_id}: after must be a list of item ids")
+        elif any(name not in ids[:position] for name in after):
+            problems.append(f"{item_id}: after names an item that is unknown or not earlier in the run")
+        elif not isinstance(exclusive, bool):
+            problems.append(f"{item_id}: exclusive must be true or false")
+        elif not isinstance(reason, str) or not reason.strip():
+            problems.append(f"{item_id}: reason must be one sentence")
+        else:
+            rules[item_id] = Rule(tuple(after), exclusive, reason.strip())
+    return (rules, []) if not problems else ({}, problems)
+
+
+def normalize_path(path: str) -> str | None:
+    """A path of a scope in one spelling, or None if it is not a path inside the repository.
+
+    Case is ignored, so that two spellings of one file on Windows or macOS still meet.
+    """
+    name = path.strip().replace("\\", "/").lower()
+    while name.startswith("./"):
+        name = name[2:]
+    parts = [part for part in name.split("/") if part]
+    if not parts or name.startswith("/") or _DRIVE.match(name) or ".." in parts or parts == ["."]:
+        return None
+    return "/".join(parts)
+
+
+def parse_scope(text: str) -> tuple[str, ...] | None:
+    """The files and folders that a plan will change. None means unknown, so no item can rely on it."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    files = data.get("files") if isinstance(data, dict) else None
+    if not isinstance(files, list) or not files or not all(isinstance(name, str) for name in files):
+        return None
+    names = [normalize_path(name) for name in files]
+    return None if None in names else tuple(sorted(set(names)))  # type: ignore[arg-type]
+
+
+def _inside(child: str, parent: str) -> bool:
+    # A name without a slash can be a folder, so it covers what lies under it.
+    return child == parent or child.startswith(parent + "/")
+
+
+def overlap(first: tuple[str, ...], second: tuple[str, ...]) -> str | None:
+    """A name that both scopes cover, or None."""
+    for one in first:
+        for other in second:
+            if _inside(one, other) or _inside(other, one):
+                return one if len(one) >= len(other) else other
+    return None
+
+
+# ---- run state -------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Busy:
+    stage: str
+    agent: str | None = None
+
+
+@dataclass(frozen=True)
+class RunState:
+    items: tuple[str, ...]  # the ids of the run, in run order
+    limit: int
+    serial: str | None = None  # why the run is serial, if it is
+    begun: tuple[str, ...] = ()
+    stopped: tuple[str, ...] = ()  # items that stopped after a stage and stay in progress
+    landed: tuple[str, ...] = ()  # items that reached the run branch, in that order
+    stale: tuple[str, ...] = ()  # items whose plan an integrated item made old
+    busy: dict[str, Busy] = field(default_factory=dict)
+
+    @property
+    def effective_limit(self) -> int:
+        return 1 if self.serial else self.limit
+
+    def to_json(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_json(cls, data: dict) -> "RunState":
+        return cls(
+            items=tuple(data["items"]),
+            limit=int(data["limit"]),
+            serial=data.get("serial"),
+            begun=tuple(data.get("begun", ())),
+            stopped=tuple(data.get("stopped", ())),
+            landed=tuple(data.get("landed", ())),
+            stale=tuple(data.get("stale", ())),
+            busy={name: Busy(**entry) for name, entry in data.get("busy", {}).items()},
+        )
+
+
+def with_member(names: tuple[str, ...], name: str) -> tuple[str, ...]:
+    return names if name in names else names + (name,)
+
+
+def without_member(names: tuple[str, ...], name: str) -> tuple[str, ...]:
+    return tuple(each for each in names if each != name)
+
+
+def mark_begun(run: RunState, item_id: str) -> RunState:
+    _require_member(run, item_id)
+    return replace(run, begun=with_member(run.begun, item_id))
+
+
+def mark_busy(run: RunState, item_id: str, stage: str, agent: str | None) -> RunState:
+    """A stage agent starts. A new plan makes the plan of the item current again."""
+    _require_member(run, item_id)
+    if item_id in run.busy:
+        raise ScheduleError(f"item {item_id} is busy with {run.busy[item_id].stage}")
+    if stage == INTEGRATE_STAGE and any(busy.stage == INTEGRATE_STAGE for busy in run.busy.values()):
+        raise ScheduleError("another item is integrating")
+    stale = without_member(run.stale, item_id) if stage == "plan" else run.stale
+    return replace(run, busy={**run.busy, item_id: Busy(stage, agent)}, stale=stale)
+
+
+def mark_agent(run: RunState, item_id: str, agent: str) -> RunState:
+    """Name the agent of a stage that was marked busy before the agent started."""
+    if item_id not in run.busy:
+        raise ScheduleError(f"item {item_id} is not busy")
+    return replace(run, busy={**run.busy, item_id: replace(run.busy[item_id], agent=agent)})
+
+
+def mark_idle(run: RunState, item_id: str) -> RunState:
+    _require_member(run, item_id)
+    return replace(run, busy={name: busy for name, busy in run.busy.items() if name != item_id})
+
+
+def mark_finished(run: RunState, agent: str) -> tuple[RunState, str, Busy]:
+    """An agent reported. Returns the item that it worked for."""
+    for item_id, busy in run.busy.items():
+        if busy.agent == agent:
+            return mark_idle(run, item_id), item_id, busy
+    raise ScheduleError(f"no stage is busy with the agent {agent}")
+
+
+def mark_stopped(run: RunState, item_id: str) -> RunState:
+    _require_member(run, item_id)
+    return replace(run, stopped=with_member(run.stopped, item_id))
+
+
+def _require_member(run: RunState, item_id: str) -> None:
+    if item_id not in run.items:
+        raise ScheduleError(f"item {item_id} is not an item of this run")
+
+
+# ---- the next actions ------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RunItem:
+    """An item of the run as the rules see it."""
+
+    id: str
+    line: int
+    title: str
+    mark: str  # the queue mark: " " queued, "~" in progress, "x" done, "!" blocked
+    state: rs.ItemState
+    scope: tuple[str, ...] | None  # None while the plan is not written, or if its scope is not usable
+
+
+@dataclass(frozen=True)
+class Plan:
+    status: str  # actions, waiting, done, or stuck
+    actions: list[dict] = field(default_factory=list)
+    waiting: list[dict] = field(default_factory=list)  # items that could act but must wait, with the reason
+    held: list[dict] = field(default_factory=list)  # items that cannot start in this run, with the reason
+    begun: list[str] = field(default_factory=list)
+    landed: list[str] = field(default_factory=list)
+    busy: list[dict] = field(default_factory=list)  # the stages that agents work on now
+
+    def to_json(self) -> dict:
+        return asdict(self)
+
+
+def plan_next(
+    items: list[RunItem],
+    run: RunState,
+    rules: dict[str, Rule],
+    stop_after: str | None,
+    paused: bool,
+) -> Plan:
+    by_id = {item.id: item for item in items}
+    order = {item.id: position for position, item in enumerate(items)}
+
+    def step_of(item: RunItem) -> rs.Step:
+        return rs.next_step(item.state, stop_after)
+
+    active = [
+        item
+        for item in items
+        if item.id in run.begun and item.mark == "~" and item.id not in run.stopped
+    ]
+    actions: list[dict] = []
+    waiting: list[dict] = []
+    integrating = any(busy.stage == INTEGRATE_STAGE for busy in run.busy.values())
+    busy_stages = {busy.stage for busy in run.busy.values()}
+
+    def wait(item: RunItem, reason: str) -> None:
+        waiting.append({"id": item.id, "reason": reason})
+
+    for item in active:
+        if item.id in run.busy:
+            continue
+        step = step_of(item)
+        ahead = [other for other in active if order[other.id] < order[item.id]]
+        if step.stage in ("blocked", "stop"):
+            if integrating:
+                wait(item, "an integration is in progress")
+            elif step.stage == "blocked":
+                actions.append({"action": "block", "id": item.id, "reason": step.reason})
+            else:
+                actions.append({"action": "stop", "id": item.id})
+        elif step.stage == "finish":
+            if integrating or any(action["action"] == "integrate" for action in actions):
+                wait(item, "another item is integrating")
+            elif ahead:
+                wait(item, f"{ahead[0].id} comes first in the queue and is not integrated")
+            else:
+                actions.append({"action": "integrate", "id": item.id})
+        elif step.stage == "impl":
+            if item.id in run.stale:
+                actions.append({"action": "replan", "id": item.id})
+            elif reason := _impl_wait_reason(item, ahead):
+                wait(item, reason)
+            else:
+                actions.append({"action": "stage", "id": item.id, "stage": step.stage})
+        elif step.stage in SERIAL_STAGES:
+            if step.stage in busy_stages or any(action.get("stage") == step.stage for action in actions):
+                wait(item, f"only one {step.stage} runs at a time")
+            else:
+                actions.append({"action": "stage", "id": item.id, "stage": step.stage})
+        else:
+            actions.append({"action": "stage", "id": item.id, "stage": step.stage})
+
+    if any(action["action"] == "integrate" for action in actions):
+        # An integration check runs in the background. A commit of the run branch in that time would
+        # make the prepared item old, so the records of a blocked or stopped item wait for it.
+        for action in [each for each in actions if each["action"] in ("block", "stop")]:
+            actions.remove(action)
+            waiting.append({"id": action["id"], "reason": "an integration is about to start"})
+
+    held = _held_items(items, run, rules, by_id)
+    held_ids = {entry["id"] for entry in held}
+    actions += _begin_actions(items, run, rules, active, held_ids, paused)
+
+    facts = {
+        "waiting": waiting,
+        "held": held,
+        "begun": list(run.begun),
+        "landed": list(run.landed),
+        "busy": [{"id": name, "stage": busy.stage, "agent": busy.agent} for name, busy in run.busy.items()],
+    }
+    if actions:
+        return Plan("actions", actions, **facts)
+    if run.busy:
+        return Plan("waiting", **facts)
+    return Plan("stuck" if active else "done", **facts)
+
+
+def _impl_wait_reason(item: RunItem, ahead: list[RunItem]) -> str | None:
+    """The code of an item must not be written while an earlier item may change the same files."""
+    for other in ahead:
+        if item.scope is None:
+            return f"the scope of its plan is not usable, so it waits for {other.id}"
+        if other.scope is None:
+            return f"the scope of {other.id} is not known yet"
+        shared = overlap(item.scope, other.scope)
+        if shared:
+            return f"{other.id} changes {shared} too"
+    return None
+
+
+def _held_items(
+    items: list[RunItem], run: RunState, rules: dict[str, Rule], by_id: dict[str, RunItem]
+) -> list[dict]:
+    """Items that stay queued, because an item that they need is blocked or stopped."""
+    held: dict[str, str] = {}
+    for item in items:
+        if item.id in run.begun or item.mark not in (" ", "~"):
+            continue
+        for needed in rules.get(item.id, Rule()).after:
+            other = by_id.get(needed)
+            if other is None:
+                held[item.id] = f"it needs {needed}, which left the queue"
+            elif other.id in held:
+                held[item.id] = f"it needs {needed}, which is held"
+            elif other.mark == "!":
+                held[item.id] = f"it needs {needed}, which is blocked"
+            elif other.id in run.stopped:
+                held[item.id] = f"it needs {needed}, which stopped"
+    return [{"id": name, "reason": reason} for name, reason in held.items()]
+
+
+def _begin_actions(
+    items: list[RunItem],
+    run: RunState,
+    rules: dict[str, Rule],
+    active: list[RunItem],
+    held_ids: set[str],
+    paused: bool,
+) -> list[dict]:
+    """Start items in run order, up to the limit. A pause starts none."""
+    if paused:
+        return []
+    done_ids = {item.id for item in items if item.mark == "x"}
+    count = len(active)
+    exclusive_running = any(rules.get(item.id, Rule()).exclusive for item in active)
+    actions: list[dict] = []
+    for item in items:
+        if item.id in run.begun or item.id in held_ids or item.mark not in (" ", "~"):
+            continue
+        rule = rules.get(item.id, Rule())
+        if exclusive_running or count >= run.effective_limit:
+            break
+        if rule.exclusive and count > 0:
+            break  # a later item must not take its turn, or the exclusive item never starts
+        if any(needed not in done_ids for needed in rule.after):
+            continue
+        status = "queued" if item.mark == " " else "in_progress"
+        actions.append({"action": "begin", "id": item.id, "line": item.line, "status": status, "title": item.title})
+        count += 1
+        exclusive_running = rule.exclusive
+    return actions
+
+
+def landed(items: list[RunItem], run: RunState, item_id: str) -> RunState:
+    """An item reached the run branch. A plan that its files could change is old now."""
+    by_id = {item.id: item for item in items}
+    done = by_id[item_id]
+    stale = run.stale
+    for item in items:
+        if item.id == item_id or item.id not in run.begun or item.mark != "~" or item.id in run.busy:
+            continue
+        planned = "plan" in item.state.completed and "impl" not in item.state.completed
+        if planned and (item.scope is None or done.scope is None or overlap(item.scope, done.scope)):
+            stale = with_member(stale, item.id)
+    return replace(run, stale=stale, landed=with_member(run.landed, item_id))
+
+
+# ---- files -----------------------------------------------------------------
+
+
+def run_state_path(root: Path, run_id: str) -> Path:
+    return rq.lock_path(root, f"runs/{run_id}.json")
+
+
+def read_run_state(root: Path, run_id: str) -> RunState:
+    path = run_state_path(root, run_id)
+    if not path.exists():
+        raise ScheduleError(f"run {run_id} has no state. Run `schedule init` first")
+    return RunState.from_json(json.loads(path.read_text(encoding="utf-8")))
+
+
+def write_run_state(root: Path, run_id: str, run: RunState) -> None:
+    rq.write_text(run_state_path(root, run_id), json.dumps(run.to_json(), indent=2) + "\n")
+
+
+def _read_optional(path: Path) -> str | None:
+    return path.read_text(encoding="utf-8-sig") if path.exists() else None
+
+
+def read_rules(root: Path, run_id: str, run: RunState) -> dict[str, Rule]:
+    """The rules of the schedule. A serial run has none, because the limit is 1."""
+    if run.serial:
+        return {}
+    text = _read_optional(root / RUNS_DIR / run_id / SCHEDULE_FILE)
+    rules, problems = parse_schedule(text, list(run.items)) if text is not None else ({}, ["no schedule"])
+    if problems:
+        raise ScheduleError(f"the schedule is not usable ({'; '.join(problems)}). Run `schedule check`")
+    return rules
+
+
+def read_items(root: Path, run: RunState) -> list[RunItem]:
+    """Join the queue, the item states, and the scopes of the plans that exist."""
+    entries = rq.parse_items(rq.split_lines(rq.read_queue(root / rq.DEFAULT_QUEUE_FILE)))
+    queue = {item.id: item for item in entries if item.id}
+    result = []
+    for name in run.items:
+        entry = queue.get(name)
+        if entry is None:
+            continue  # The user can edit the queue during a run, so an item that left it is not an error.
+        folder = root / rs.ITEMS_DIR / name
+        state = rs.read_state(folder)
+        scope_text = _read_optional(folder / SCOPE_FILE) if "plan" in state.completed else None
+        scope = parse_scope(scope_text) if scope_text is not None else None
+        result.append(RunItem(name, entry.line, entry.title, entry.mark, state, scope))
+    return result
+
+
+# ---- command line ----------------------------------------------------------
+
+
+def init_run(root: Path, run_id: str, ids: list[str], flag: int | None) -> dict:
+    if not ids or len(set(ids)) != len(ids):
+        raise ScheduleError("the run needs one or more different item ids")
+    limit = choose_limit(root, flag)
+    serial = None
+    if len(ids) < 2:
+        serial = "the run has one item"
+    elif limit == 1:
+        serial = "the limit is 1"
+    run = RunState(tuple(ids), limit, serial)
+    write_run_state(root, run_id, run)
+    folder = root / RUNS_DIR / run_id
+    folder.mkdir(parents=True, exist_ok=True)
+    return {"limit": limit, "serial": serial, "needs_schedule": serial is None, "run_folder": str(folder)}
+
+
+def check_schedule(root: Path, run_id: str) -> dict:
+    """Make the run serial if the schedule is missing or not usable."""
+    run = read_run_state(root, run_id)
+    text = _read_optional(root / RUNS_DIR / run_id / SCHEDULE_FILE)
+    rules, problems = parse_schedule(text, list(run.items)) if text is not None else ({}, ["there is no schedule"])
+    if problems:
+        write_run_state(root, run_id, replace(run, serial="the schedule is not usable"))
+        return {"valid": False, "problems": problems}
+    return {"valid": True, "exclusive": [name for name, rule in rules.items() if rule.exclusive]}
+
+
+def next_plan(root: Path, run_id: str, stop_after: str | None) -> dict:
+    run = read_run_state(root, run_id)
+    items = read_items(root, run)
+    paused = (root / rs.PAUSE_FILE).exists()
+    return plan_next(items, run, read_rules(root, run_id, run), stop_after, paused).to_json()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", type=Path, default=Path("."), help="the main checkout")
+    parser.add_argument("--run-id", required=True)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    init = commands.add_parser("init", help="start the run state, and choose the parallel limit")
+    init.add_argument("--items", required=True, help="comma-separated item ids, in run order")
+    init.add_argument("--parallel", type=int, help="the limit for this run; replaces max_parallel")
+    commands.add_parser("check", help="make the run serial if the schedule is missing or not usable")
+    next_command = commands.add_parser("next", help="print what the run does next; changes nothing")
+    next_command.add_argument("--stop-after", choices=rs.STOP_AFTER_CHOICES)
+    for name, help_text in (
+        ("begin", "an item starts"),
+        ("idle", "the stage of an item ended without an agent report"),
+        ("stopped", "an item stopped after a stage"),
+        ("landed", "an item reached the run branch"),
+    ):
+        commands.add_parser(name, help=help_text).add_argument("id")
+    busy = commands.add_parser("busy", help="a stage of an item starts")
+    busy.add_argument("id")
+    busy.add_argument("stage")
+    busy.add_argument("--agent", help="the id of the background agent that the Agent tool returned")
+    agent = commands.add_parser("agent", help="name the agent of a busy stage")
+    agent.add_argument("id")
+    agent.add_argument("agent")
+    commands.add_parser("finished", help="an agent reported; print its item and stage").add_argument(
+        "--agent", required=True
+    )
+    return parser
+
+
+def _change(root: Path, run_id: str, args: argparse.Namespace) -> dict:
+    run = read_run_state(root, run_id)
+    result: dict = {}
+    if args.command == "begin":
+        run = mark_begun(run, args.id)
+    elif args.command == "busy":
+        run = mark_busy(run, args.id, args.stage, args.agent)
+    elif args.command == "agent":
+        run = mark_agent(run, args.id, args.agent)
+    elif args.command == "idle":
+        run = mark_idle(run, args.id)
+    elif args.command == "stopped":
+        run = mark_stopped(run, args.id)
+    elif args.command == "landed":
+        run = landed(read_items(root, run), run, args.id)
+    else:
+        run, item_id, busy = mark_finished(run, args.agent)
+        result = {"id": item_id, "stage": busy.stage}
+    write_run_state(root, run_id, run)
+    return result
+
+
+def run(args: argparse.Namespace) -> dict:
+    root = args.root.resolve()
+    if args.command == "init":
+        return init_run(root, args.run_id, [name for name in args.items.split(",") if name], args.parallel)
+    if args.command == "check":
+        return check_schedule(root, args.run_id)
+    if args.command == "next":
+        return next_plan(root, args.run_id, args.stop_after)
+    return _change(root, args.run_id, args)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        rq.print_json(run(args))
+    except (ScheduleError, rs.StateError, rq.QueueError) as error:
+        print(f"relay_schedule.py: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    rq.use_utf8_streams()
+    sys.exit(main())

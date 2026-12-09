@@ -4,7 +4,17 @@ Record each change to a prompt, and why. Start each entry with the plugin versio
 
 ## 0.11.0 - 2026-12-08 (worktrees, not released)
 
-One real run tested the normal path of these changes. The design is in `docs/parallel-run-design.md`. Items still run one at a time.
+One real run tested the worktrees. No real run tested the parallel run of step 4. The design is in `docs/parallel-run-design.md`.
+
+- Items that touch different files now run at the same time, up to 3 by default. `max_parallel` in `.relay/config.json` and `--parallel N` set the limit, from 1 to 5. A value outside that range stops the run. `--parallel 1` runs one item at a time.
+- The new agent `relay:scheduler` reads all items of the run before it starts. It writes `.relay/runs/<run id>/schedule.json` with these facts for each item: the earlier items that it needs, whether it must run alone, and one reason. If the file is missing or wrong, the run goes one item at a time.
+- The plan writer now also writes `scope.json`, the files that the item will change. An item does not start its implementation while an earlier active item may change the same files, or if the scope of either item is not known. When the earlier item is on the run branch, the later item plans again on the new code.
+- Items reach the run branch one at a time, in queue order. Only one retro runs at a time, because all retros write `.relay/lessons.md`.
+- The run skill now works in a loop. `relay-script schedule next` says what to do, and the stage agents run in the background. The run state is in `.git/relay/runs/<run id>.json`, so the orchestrator can continue after it loses its context.
+- `relay-script queue assign` gives each item of a run its id before the first item starts, so that the schedule can name the items. `relay-script state replan` sends an item with a plan and no code back to the plan stage.
+- The record commit of a blocked or stopped item now adds only its own item folder and `QUEUE.md`, because other items are still at work.
+- The status panel still shows one agent. It does not yet show all active items.
+- A model-free test on a scratch repository ran three items. Two ran together, the third waited for the file of the first, planned again, and all three reached the run branch in queue order.
 
 - A real run on 2026-12-09 used a scratch repository with two small items. Both items reached `[x]`, each with one commit on the run branch. The run took 7.4 minutes and cost $2.31. It left no worktree and no run lock, and no agent wrote outside its work folder.
 - That run did not cover the integration checker, a conflict, a fix round, a blocked item, a stopped item, or a refusal by the write guard.

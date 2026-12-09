@@ -27,9 +27,7 @@ import relay_state as rs
 
 WORKTREES_DIR = Path(".claude") / "worktrees"
 INCLUDE_FILE = ".worktreeinclude"
-CONFIG_FILE = Path(".relay") / "config.json"
 LESSONS_FILE = Path(".relay") / "lessons.md"
-INTEGRATION_FILE = "integration.md"
 # Kept in the git folder of the worktree, so that it is never committed and goes away with the worktree.
 RECORD_FILE = "relay-worktree.json"
 PROTECTED_BRANCHES = ("main", "master")
@@ -182,7 +180,7 @@ def _copy_included(root: Path, path: Path) -> None:
 
 
 def read_setup_command(root: Path) -> str | None:
-    config = root / CONFIG_FILE
+    config = root / rs.CONFIG_FILE
     if not config.exists():
         return None
     try:
@@ -327,7 +325,7 @@ def _code_differs(root: Path, old: str, new: str) -> bool:
 
 def _note_conflict(root: Path, item_id: str, branch: str, run_branch: str, files: list[str]) -> None:
     """Tell the next plan why this try did not fit."""
-    note = root / rs.ITEMS_DIR / item_id / INTEGRATION_FILE
+    note = root / rs.ITEMS_DIR / item_id / rs.INTEGRATION_FILE
     listed = "".join(f"- `{name}`\n" for name in files)
     entry = f"## Conflict\n\nBranch `{branch}` conflicts with `{run_branch}` in these files:\n\n{listed}\n"
     rq.write_text(note, rq.read_queue(note) + entry)

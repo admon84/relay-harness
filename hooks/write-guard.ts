@@ -1,4 +1,5 @@
-// Denies a file edit of an item agent outside its work folder and item folder. It cannot see
+// Denies a file edit of an item agent outside its work folder and item folder, and of the scheduler
+// outside the run folder. It cannot see
 // a file that a shell command writes, so the run also tests the main checkout after each agent.
 
 import type { Register } from 'claude-code'
@@ -6,6 +7,8 @@ import type { Register } from 'claude-code'
 import { AGENT_PREFIX } from './status-model'
 
 const RETRO_AGENT = `${AGENT_PREFIX}retro-writer`
+// Reads the whole queue and writes one file in the run folder. It has no item and no work folder.
+const SCHEDULER_AGENT = `${AGENT_PREFIX}scheduler`
 
 /** Case is ignored, because Windows and macOS paths can differ in case and mean one file. */
 function normalize(path: string): string {
@@ -24,6 +27,11 @@ function isWithin(path: string, allowed: string): boolean {
 /** What an agent may write, from its prompt. Null for an agent that has no work folder. */
 function allowedPaths(agentType: string, prompt: string): string[] | null {
   const folder = (name: string) => new RegExp(`^${name} folder: (.+)$`, 'm').exec(prompt)?.[1]?.trim()
+  if (agentType === SCHEDULER_AGENT) {
+    const run = folder('Run')
+    return run ? [run] : null
+  }
+
   const item = folder('Item')
   const work = folder('Work')
   if (!agentType.startsWith(AGENT_PREFIX) || !item || !work) return null

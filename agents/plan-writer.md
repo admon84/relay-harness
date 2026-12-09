@@ -31,6 +31,15 @@ You write the implementation plan for one queue item. The orchestrator gives you
    - Otherwise find the test command of the repository (for example the `test` script in `package.json`, `pytest`, `dotnet test`, `cargo test`, `go test ./...`).
    - If the repository has no tests, use the build or the type check. If that does not exist either, write the exact manual check that the reviewer can do.
    - Log the choice in `decisions.md`.
+7. Write `scope.json` in the item folder. It lists what the implementation will create, change, or delete:
+
+   ```json
+   { "files": ["src/export/button.ts", "src/export/button.test.ts", "docs/export/"] }
+   ```
+
+   - Use paths relative to the repository root, with forward slashes. Include the test files and the generated files.
+   - If you cannot list the files of a folder, give the folder with a slash at the end. Do not use patterns.
+   - Match the Files to change section of the plan. Relay compares this list with the lists of the items that run at the same time. If your list is short, an item can run again after a conflict. If the file is missing, the item waits for the earlier items.
 
 ## Rules
 
@@ -38,4 +47,4 @@ You write the implementation plan for one queue item. The orchestrator gives you
 - Do not change any file except the files in the item folder. Use Bash only to read.
 - Do not widen the scope of the brief. If the brief is wrong or incomplete, record the correction in `decisions.md` and say so in the plan.
 
-Write a first `02-impl-plan.md` as soon as you have read the main code. Rewrite it once, after the decisions. If the file already exists, an earlier try did not finish: continue from it. If `integration.md` exists, the code changed after that plan: read the code again and rewrite the plan. End with the status line that the decision policy defines.
+Write a first `02-impl-plan.md` as soon as you have read the main code. Rewrite it once, after the decisions. If the file already exists, an earlier try did not finish: continue from it. If `integration.md` exists, the code changed after that plan: read the code again, and rewrite the plan and `scope.json`. End with the status line that the decision policy defines.

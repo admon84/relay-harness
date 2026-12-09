@@ -186,6 +186,27 @@ def start_item(text: str, line: int, today: date) -> tuple[str, Item]:
     return new_text, _find_by_line(parse_items(split_lines(new_text)), line)
 
 
+def assign_ids(text: str, today: date, limit: int | None = None) -> tuple[str, list[Item]]:
+    """Give an id to each of the first `limit` items to run, and keep every mark as it was.
+
+    A run needs the ids of all its items before the first one starts, so that a
+    schedule can name them. `start_item` keeps an id that an item already has.
+    """
+    lines = split_lines(text)
+    items = parse_items(lines)
+    chosen = pending_items(items)[:limit]
+    taken = {item.id for item in items if item.id}
+    for item in chosen:
+        if item.id:
+            continue
+        item_id = make_item_id(item.title, today, taken)
+        taken.add(item_id)
+        lines[item.first] = _rewrite_item_line(lines[item.first], item.mark, item_id, blocked=False)
+    new_text = "".join(lines)
+    by_line = {item.line: item for item in parse_items(split_lines(new_text))}
+    return new_text, [by_line[item.line] for item in chosen]
+
+
 def _move_item(text: str, item_id: str, from_mark: str, to_mark: str, verb: str) -> str:
     lines = split_lines(text)
     matches = [item for item in parse_items(lines) if item.id == item_id]
@@ -367,6 +388,8 @@ def build_parser() -> argparse.ArgumentParser:
     next_command.add_argument("--skip", default="", help="comma-separated item ids to pass over")
     start = commands.add_parser("start", help="give an item an id and mark it in progress")
     start.add_argument("line", type=int, help="line number from list or next")
+    assign = commands.add_parser("assign", help="give the items of a run their ids, and print them in run order")
+    assign.add_argument("--max", type=int, dest="limit", help="the number of items that the run takes")
     finish = commands.add_parser("finish", help="mark an in-progress item done or blocked")
     finish.add_argument("id")
     finish.add_argument("--status", choices=sorted(MARK_BY_FINISH_STATUS), required=True)
@@ -405,6 +428,11 @@ def _change(args: argparse.Namespace) -> None:
         if new_text != text:
             write_text(args.file, new_text)
         print_json(item.to_json())
+    elif args.command == "assign":
+        new_text, items = assign_ids(text, date.today(), args.limit)
+        if new_text != text:
+            write_text(args.file, new_text)
+        print_json([item.to_json() for item in items])
     elif args.command == "finish":
         write_text(args.file, finish_item(text, args.id, args.status))
     elif args.command == "add":
