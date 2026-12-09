@@ -36,6 +36,12 @@ describe('call key', () => {
     )
   })
 
+  test('the description of a call does not make it another call', () => {
+    expect(callKey({ tool: 'Bash', command: 'ls', description: 'attempt 1' })).toBe(
+      callKey({ tool: 'Bash', command: 'ls', description: 'attempt 2' }),
+    )
+  })
+
   test('another input is another call', () => {
     expect(callKey({ tool: 'Bash', command: 'ls' })).not.toBe(callKey({ tool: 'Bash', command: 'pwd' }))
   })

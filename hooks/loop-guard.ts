@@ -8,8 +8,9 @@ import { AGENT_PREFIX } from './status-model'
 /** The fourth identical failing call is denied. Three tries show that the failure does not change. */
 export const REPEAT_LIMIT = 3
 
-// Fields that differ for each call of the same tool and input.
-const CALL_META = new Set(['agentId', 'tool_use_id', 'toolUseId', 'origin'])
+// Fields that differ for each call of the same tool and input. An agent words `description` anew on each
+// try ("attempt 1", "attempt 2"), and a real run showed that this hid six identical failing calls.
+const CALL_META = new Set(['agentId', 'tool_use_id', 'toolUseId', 'origin', 'description'])
 
 /** The tool and its input as one text, with sorted keys, so that spacing and order do not hide a repeat. */
 export function callKey(call: Record<string, unknown>): string {
