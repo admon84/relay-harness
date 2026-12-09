@@ -140,7 +140,7 @@ These parts are not tested on a real item:
 - the 0.9.0 commit messages, and the review of a work-in-progress commit by its stored hash
 - the current layout of the status panel, in a terminal or in Claude Desktop
 - the project instructions of 0.10.0, and the status panel during their steps
-- the parts of the parallel run of 0.11.0 that two real runs did not reach: the plan written again, a conflict, a fix round, a blocked item, `TaskStop` on a running agent, the loop guard on a real error, the usage brake, and the status panel with several items
+- the parts of the parallel run of 0.11.0 that three real runs did not reach: a conflict, a fix round, `TaskStop` on a running agent, the loop guard on a real error, the usage brake, and the status panel with several items
 - the install from GitHub
 - macOS and Linux
 
