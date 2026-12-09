@@ -1,6 +1,6 @@
 # Parallel run, round 2: lessons from ARTEX
 
-Status: built in 0.11.0. Two real runs tested the session file, the budget, the report notes, `outcome.json`, and a stop request. They did not test the rest. The probe in the last section is done, and the ideas below follow its results. Idea 8 uses a request file that the run reads, so that `/relay:stop` also works from another session. It follows `docs/parallel-run-design.md`, whose steps 4 and 5 are not built yet. Read the first section to see which ideas change step 4.
+Status: built in 0.11.0. Three real runs tested the session file, the budget, the report notes, `outcome.json`, a stop request, and a blocked item. They did not test the rest. The probe in the last section is done, and the ideas below follow its results. Idea 8 uses a request file that the run reads, so that `/relay:stop` also works from another session. It follows `docs/parallel-run-design.md`, whose steps 4 and 5 are not built yet. Read the first section to see which ideas change step 4.
 
 ## Source and limits
 
