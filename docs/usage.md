@@ -311,7 +311,7 @@ If a run has more than 20 items, each item mark stands for more than one item. A
 
 ## What a run does
 
-1. Relay does your `Before run` step, if you have one. Then it creates the branch `relay/run-<date>-<n>` from your current branch. If you already are on a `relay/run-` branch, it stays there.
+1. Relay does your `Before run` step, if you have one. Then it creates the branch `relay/run-<date>-<n>` from your current branch. If you already are on a `relay/run-` branch, it stays there. Each run has its own run id and report folder, so a later run on the same branch adds a number, for example `2026-12-09-1-2`.
 2. For each queued item, Relay makes a branch and a worktree from the run branch. In the worktree, a fresh agent writes the brief, then the plan, then the code. Another agent reviews the code against the acceptance criteria. A failed review sends the item back for a fix, two rounds at most.
 3. A quality reviewer then grades the design and code quality against the quality rubric and your `CLAUDE.md` files. A failed quality review sends the item back for a refactor, two rounds at most. If findings are still open after that, the item is committed with quality debt. If a refactor breaks the proof command, the item is blocked.
 4. An agent writes the manual test guide. A last agent writes a retro: it adds lessons to `.relay/lessons.md` and proposes changes to the Relay prompts.

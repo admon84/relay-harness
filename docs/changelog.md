@@ -24,6 +24,7 @@ The scripts have tests, and a walk through the action loop with fake agents ran 
 - `group` runs the test guide and the retro after the whole group is on the run branch. The retro of a grouped item gets the folders of the earlier items, and `retro-writer.md` says to look for a trap that repeats.
 - `/relay:add` takes `--quick`, `--pause`, `--group <name>`, and `--review <branch>`.
 - The scheduler prompt says how to read the options of an item.
+- Each run gets its own run id. Before, a second run on a run branch took the id of the first and overwrote its `RUN-REPORT.md`, `outcome.json`, and `schedule.json`. The real test showed this, and the fault is older than 0.12.0. A later run now adds a number to the id. Unit tests and the walk with fake agents cover it, and no real run did.
 - Raised the plugin version to 0.12.0.
 
 ## 0.11.0 - 2026-12-09 (parallel runs, not released)

@@ -316,6 +316,20 @@ def _branch_holder(root: Path, branch: str) -> Path | None:
     return None
 
 
+def _free_run_id(root: Path, wanted: str) -> str:
+    """`wanted`, or `wanted` with a number added if a run holds it, so that no run overwrites another report.
+
+    A run branch holds many runs, for example after a pause. The added number keeps
+    the later ones apart from the ids of other branches, whose folders are not
+    visible from here.
+    """
+    candidate, count = wanted, 1
+    while (root / rs.RUNS_DIR / candidate).exists():
+        count += 1
+        candidate = f"{wanted}-{count}"
+    return candidate
+
+
 def _use_target_branch(root: Path, target: str, today: date) -> dict:
     """Make the main checkout ready to collect the items on a branch that the user named.
 
@@ -334,7 +348,8 @@ def _use_target_branch(root: Path, target: str, today: date) -> dict:
         _git(root, "switch", "-q", target)
     runs = root / rs.RUNS_DIR
     taken = len(list(runs.glob(f"{today.isoformat()}-*"))) if runs.is_dir() else 0
-    return {"branch": target, "run_id": f"{today.isoformat()}-{taken + 1}", "target": True, "created": False}
+    run_id = _free_run_id(root, f"{today.isoformat()}-{taken + 1}")
+    return {"branch": target, "run_id": run_id, "target": True, "created": False}
 
 
 def start_branch(root: Path, flag: str | None, today: date) -> dict:
@@ -342,6 +357,7 @@ def start_branch(root: Path, flag: str | None, today: date) -> dict:
 
     The target branch of the project is `target_branch` in `.relay/config.json`, and the
     flag replaces it. Without a target, the run uses a branch `relay/run-<date>-<n>`.
+    Each run gets its own `run_id`, also a run that stays on the branch of an earlier one.
     """
     target = flag if flag is not None else rs.read_config(root).get("target_branch")
     if target is not None and (not isinstance(target, str) or not target.strip()):
@@ -350,11 +366,14 @@ def start_branch(root: Path, flag: str | None, today: date) -> dict:
         return _use_target_branch(root, target.strip(), today)
     current = _git_line(root, "branch", "--show-current")
     if current.startswith(RUN_BRANCH_PREFIX):
-        return {"branch": current, "run_id": current.removeprefix(RUN_BRANCH_PREFIX), "target": False, "created": False}
+        run_id = _free_run_id(root, current.removeprefix(RUN_BRANCH_PREFIX))
+        return {"branch": current, "run_id": run_id, "target": False, "created": False}
     existing = _git_line(root, "branch", "--list", f"{RUN_BRANCH_PREFIX}{today.isoformat()}-*").splitlines()
-    run_id = f"{today.isoformat()}-{len(existing) + 1}"
-    _git(root, "switch", "-q", "-c", f"{RUN_BRANCH_PREFIX}{run_id}")
-    return {"branch": f"{RUN_BRANCH_PREFIX}{run_id}", "run_id": run_id, "target": False, "created": True}
+    number = f"{today.isoformat()}-{len(existing) + 1}"
+    run_id = _free_run_id(root, number)  # a deleted run branch can leave its runs behind
+    branch = f"{RUN_BRANCH_PREFIX}{number}"
+    _git(root, "switch", "-q", "-c", branch)
+    return {"branch": branch, "run_id": run_id, "target": False, "created": True}
 
 
 def _require_clean_checkout(root: Path, run_branch: str) -> None:
