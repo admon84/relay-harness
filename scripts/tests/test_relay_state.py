@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime
 from io import StringIO
 from pathlib import Path
 
@@ -756,6 +757,45 @@ class CommandLineTests(unittest.TestCase):
         )
         self.assertEqual(code, 1)
         self.assertIn("nope", err)
+
+
+class RunLockTests(unittest.TestCase):
+    NOW = datetime(2026, 12, 8, 9, 30)
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.lock = Path(temp.name) / hs.RUN_LOCK_FILE
+
+    def test_a_second_owner_is_refused_and_the_same_owner_is_not(self):
+        hs.acquire_run_lock(self.lock, "first", self.NOW)
+        hs.acquire_run_lock(self.lock, "first", self.NOW)
+        with self.assertRaisesRegex(hs.StateError, "2026-12-08T09:30:00"):
+            hs.acquire_run_lock(self.lock, "second", self.NOW)
+
+    def test_release_needs_the_owner_unless_forced(self):
+        hs.acquire_run_lock(self.lock, "first", self.NOW)
+        with self.assertRaisesRegex(hs.StateError, "another run"):
+            hs.release_run_lock(self.lock, "second")
+        self.assertTrue(hs.release_run_lock(self.lock, None))
+        self.assertFalse(hs.release_run_lock(self.lock, "first"))
+
+    def test_a_damaged_lock_stays_until_a_forced_release(self):
+        self.lock.parent.mkdir(parents=True)
+        self.lock.write_text("not json", encoding="utf-8")
+        with self.assertRaisesRegex(hs.StateError, "unlock --force"):
+            hs.acquire_run_lock(self.lock, "first", self.NOW)
+        self.assertTrue(hs.release_run_lock(self.lock, None))
+
+    def test_commands_take_and_release_the_lock(self):
+        queue = str(self.lock.parent.parent / "QUEUE.md")
+        out = StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(hs.main(["lock", "--queue", queue, "--owner", "first"]), 0)
+            self.assertTrue(self.lock.exists())
+            self.assertEqual(hs.main(["unlock", "--queue", queue, "--owner", "first"]), 0)
+        self.assertEqual(json.loads(out.getvalue()), {"released": True})
+        self.assertFalse(self.lock.exists())
 
 
 if __name__ == "__main__":

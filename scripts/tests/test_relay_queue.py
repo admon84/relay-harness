@@ -375,5 +375,37 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("Café menu", self.path.read_bytes().decode("utf-8"))
 
 
+class FileLockTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.lock = self.root / rq.QUEUE_LOCK_FILE
+
+    def test_a_held_lock_stops_a_second_holder_and_is_free_after(self):
+        with rq.file_lock(self.lock):
+            with self.assertRaisesRegex(rq.QueueError, "another process"):
+                with rq.file_lock(self.lock, timeout=0):
+                    pass
+        with rq.file_lock(self.lock, timeout=0):
+            pass
+
+    def test_the_lock_file_is_ignored_by_git(self):
+        with rq.file_lock(self.lock):
+            pass
+        self.assertEqual((self.root / ".relay" / ".gitignore").read_text(encoding="utf-8"), "queue.lock\n")
+
+    def test_concurrent_adds_keep_every_item(self):
+        queue = self.root / "QUEUE.md"
+        script = Path(rq.__file__)
+        processes = [
+            subprocess.Popen([sys.executable, "-B", str(script), "--file", str(queue), "add", f"item {number}"])
+            for number in range(8)
+        ]
+        self.assertEqual([process.wait(timeout=60) for process in processes], [0] * 8)
+        titles = {item.title for item in rq.parse_items(rq.split_lines(rq.read_queue(queue)))}
+        self.assertEqual(titles, {f"item {number}" for number in range(8)})
+
+
 if __name__ == "__main__":
     unittest.main()
