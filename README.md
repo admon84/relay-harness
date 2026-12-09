@@ -29,10 +29,11 @@ claude plugin install relay@relay-harness
 ## Use
 
 1. Add an item with `/relay:add <description>`, or edit `QUEUE.md` in the target repository.
-2. Process the queue with `/relay:run`. Options: `--max N` limits the number of items, `--parallel N` sets how many items run at the same time (default 3, from 1 to 5), `--budget USD` stops new items when the money runs out, `--branch NAME` collects the items on a branch of your own, `--dry-run` prints the stages, models, and hook points without a model call, and `--stop-after brief|plan|impl` stops each item after that stage so that you can read the artifacts first. The next run continues from the stored stage.
-3. Check the queue with `/relay:status`.
-4. To stop a run after the items that it is working on, run `/relay:pause` in another session in the same repository. `/relay:pause --cancel` withdraws the request. To stop one item now, run `/relay:stop <item id>`.
-5. See the prompt proposals of all repositories with `/relay:proposals`, and record your decision on each one.
+2. An item can set options on indented `relay: key=value` lines: a shorter profile (`quick`), a branch review (`review`), a pause after the item, or a group. `docs/usage.md` explains them.
+3. Process the queue with `/relay:run`. Options: `--max N` limits the number of items, `--parallel N` sets how many items run at the same time (default 3, from 1 to 5), `--budget USD` stops new items when the money runs out, `--branch NAME` collects the items on a branch of your own, `--dry-run` prints the stages, models, and hook points without a model call, and `--stop-after brief|plan|impl` stops each item after that stage so that you can read the artifacts first. The next run continues from the stored stage.
+4. Check the queue with `/relay:status`.
+5. To stop a run after the items that it is working on, run `/relay:pause` in another session in the same repository. `/relay:pause --cancel` withdraws the request. To stop one item now, run `/relay:stop <item id>`.
+6. See the prompt proposals of all repositories with `/relay:proposals`, and record your decision on each one.
 
 The run creates the branch `relay/run-<date>-<n>` and makes one commit for each finished item, with a message that describes the code change. Each item changes code in its own git worktree, a second working folder, so unfinished code stays off the run branch. It never pushes. Artifacts for each item are in `.relay/items/<id>/`. The run report is `.relay/runs/<run id>/RUN-REPORT.md`. It connects each item to its commit hash.
 
@@ -110,6 +111,7 @@ To check the TypeScript types, first start `claude --plugin-dir .` once in this 
 - `skills/` holds the `add`, `run`, `status`, `clean`, `pause`, `stop`, `proposals`, `decision-policy`, `quality-rubric`, and `work-folder` skills. The quality rubric is the one definition of the code quality bar. The plan writer, the implementer, and the quality reviewer preload it.
 - `agents/` holds the stage agents, the scheduler, the integration checker, and the hook runner.
 - `bin/relay-script` runs the six scripts with `python3` or `python`. The skills call it.
+- `scripts/relay_options.py` holds the keys of the item options and the stages of each profile.
 - `scripts/relay_queue.py` is the only code that writes `QUEUE.md`.
 - `scripts/relay_state.py` holds the stage order, the review and quality loops, the dry run, the run report, and the `status` output for the panel. It is the only code that writes `state.json`.
 - `scripts/relay_proposals.py` is the only code that writes the proposal list.
@@ -141,6 +143,7 @@ These parts are not tested on a real item:
 - the current layout of the status panel, in a terminal or in Claude Desktop
 - the project instructions of 0.10.0, and the status panel during their steps
 - the parts of the parallel run of 0.11.0 that the real runs did not reach: a fix round and the usage brake
+- the item options of 0.12.0: `quick` and `review` items, `pause=after`, and groups
 - the install from GitHub
 - macOS and Linux
 

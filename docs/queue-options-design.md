@@ -1,6 +1,6 @@
 # Per-item queue options: design
 
-Status: in build for 0.12.0.
+Status: built in 0.12.0, not released. The scripts have tests, and a walk with fake agents ran the action loop. No real run tested it.
 
 ## Goal
 

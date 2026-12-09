@@ -2,6 +2,22 @@
 
 Record each change to a prompt, and why. Start each entry with the plugin version and the date.
 
+## 0.12.0 - 2026-12-09 (item options, not released)
+
+No real run tested these changes. The scripts have tests, and a walk through the action loop with fake agents ran groups, quick items, a review item, both pauses, and a resume. The design is in `docs/queue-options-design.md`.
+
+- A queue item can set options on indented `relay: key=value` lines: `profile`, `target`, `pause`, and `group`. A bad option stops the add or the run. A silent default could start stages that the user did not ask for.
+- The new script command `relay-script state init` stores the options and writes `00-request.md`. Before, the run skill wrote that file. The removal of option lines is now in tested code.
+- The run skill runs `queue validate` before the first item.
+- `profile=quick` runs only the implementation and the test guide. The implementer reads `00-request.md`, chooses the proof command by the rules of the plan writer, and records it in `03-impl-log.md`. The test guide writer says that no agent reviewed the change. The integration checker reads the proof command of a quick item from the log.
+- A quick item has no `scope.json`, so its files are unknown until it lands. It waits for the earlier items, later items wait for it, and `land` then writes its changed files as its scope.
+- The new agent `relay:branch-reviewer` serves `profile=review`. It reads the target branch through git, runs no code from it, and writes `08-branch-review.md`. It uses `opus` at high effort, like the other reviewers.
+- `pause=after` lets no later item start. `schedule next` returns `paused_by`, or `options_error` for a bad option that a queue edit added.
+- `group` runs the test guide and the retro after the whole group is on the run branch. The retro of a grouped item gets the folders of the earlier items, and `retro-writer.md` says to look for a trap that repeats.
+- `/relay:add` takes `--quick`, `--pause`, `--group <name>`, and `--review <branch>`.
+- The scheduler prompt says how to read the options of an item.
+- Raised the plugin version to 0.12.0.
+
 ## 0.11.0 - 2026-12-09 (parallel runs, not released)
 
 One real run on 2026-12-09 tested the parallel run. The designs are in `docs/parallel-run-design.md` and `docs/parallel-run-round-2-design.md`.

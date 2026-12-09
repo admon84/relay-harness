@@ -586,5 +586,12 @@ class GroupLayoutTests(unittest.TestCase):
         self.assertEqual(rq.queue_problems(text), [])
 
 
+class ExampleQueueTests(unittest.TestCase):
+    def test_the_example_queue_has_no_problem(self):
+        example = Path(__file__).resolve().parents[2] / "examples" / "QUEUE.md"
+
+        self.assertEqual(rq.queue_problems(example.read_text(encoding="utf-8")), [])
+
+
 if __name__ == "__main__":
     unittest.main()
