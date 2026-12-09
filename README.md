@@ -140,7 +140,7 @@ These parts are not tested on a real item:
 - the 0.9.0 commit messages, and the review of a work-in-progress commit by its stored hash
 - the current layout of the status panel, in a terminal or in Claude Desktop
 - the project instructions of 0.10.0, and the status panel during their steps
-- the parts of the parallel run of 0.11.0 that the real runs did not reach: a fix round, the usage brake, and the status panel with several items
+- the parts of the parallel run of 0.11.0 that the real runs did not reach: a fix round and the usage brake
 - the install from GitHub
 - macOS and Linux
 
