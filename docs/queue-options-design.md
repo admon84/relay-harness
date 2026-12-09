@@ -1,6 +1,6 @@
 # Per-item queue options: design
 
-Status: built in 0.12.0, not released. The scripts have tests, and a walk with fake agents ran the action loop. No real run tested it.
+Status: built in 0.12.0, not released. A real test ran `quick`, `review`, `pause=after`, and a group on 2026-12-09. The changelog lists what it did not reach.
 
 ## Goal
 

@@ -1,6 +1,6 @@
 ---
 name: run
-description: Process the Relay queue. Each queued item goes through brief, plan, implementation, review, quality review, a manual test guide, and a retro, with a fresh agent for each stage, or through the shorter stages of its profile. Items that touch different files run at the same time.
+description: Process the Relay queue. Each queued item goes through brief, plan, code, two reviews, a test guide, and a retro. A profile can shorten these stages. Each stage has a fresh agent. Items that touch different files run at the same time.
 argument-hint: "[--max N] [--parallel N] [--budget USD] [--branch NAME] [--dry-run] [--stop-after brief|plan|impl]"
 disable-model-invocation: true
 model: sonnet
@@ -15,7 +15,7 @@ Arguments: `$ARGUMENTS`
 
 - `--max N`: take only the first N items of the queue. Without it, take every queued item.
 - `--parallel N`: run up to N items at the same time, from 1 to 5. It replaces `max_parallel` in `.relay/config.json`. Without both, the limit is 3.
-- `--budget USD`: stop starting new items when the money that remains cannot pay for one more. It replaces `max_cost_usd` in `.relay/config.json`. Items that already run finish.
+- `--budget USD`: if the money that remains cannot pay for one more item, start no new item. It replaces `max_cost_usd` in `.relay/config.json`. Items that already run finish.
 - `--branch NAME`: collect the items on that existing branch, and make no run branch. It replaces `target_branch` in `.relay/config.json`.
 - `--dry-run`: print the plan and stop. Make no model calls and no changes.
 - `--stop-after brief|plan|impl`: stop each item after that stage. The item stays in progress, and the next run continues it.
@@ -100,7 +100,7 @@ Repeat these steps until the status is `done`.
    - `done`: go to Step 3.
 2. If a message tells you that an agent ended, go to "An agent ended".
 
-Keep the `begun`, `landed`, `active`, `busy`, and `held` lists of the last `SCHEDULE next` result, and its `begin_blocked`, `brake`, `paused_by`, and `options_error` values. You need them later. The result also gives `limit`, the number of items that can run at the same time now. A brake lowers it when the usage of your account is high.
+From the last `SCHEDULE next` result, keep the lists `begun`, `landed`, `active`, `busy`, and `held`. Keep also `begin_blocked`, `brake`, `paused_by`, and `options_error`. You need them later. The result also gives `limit`, the number of items that can run at the same time now. If the usage of your account is high, a brake lowers it.
 
 ### Actions
 
@@ -152,13 +152,13 @@ Base commit: <base>
 The exceptions are the lines of the table above, and these:
 
 - If the action has a `profile` of `quick`, add the line `Profile: quick`.
-- If the action has a `group` list, add one line `Group item folder: <absolute path>` for each id in it.
+- Only a `retro` action can have a `group` list. If the action has one, add one line `Group item folder: <absolute path>` for each id in it. Never add that line to another stage.
 - For the `brief` and `plan` stages, add one line `Other item folder: <absolute path>` for each other id in `active`. The agent reads those items to avoid a conflict and a double decision.
 - For a second run of the reviewer, add the `Evidence:` line that "An agent ended" describes. `<n>` is the number of rounds so far plus one: `fix_rounds` for a fix round, `refactor_rounds` for a refactor round. Read it from `STATE show <folder>`.
 
 ### An agent ended
 
-A message tells you that a background agent ended. It names the agent. The name is the `agentId` that you got when you started it. The report of the agent comes as a message from that agent.
+A message tells you that a background agent ended. It names the agent. The name is the `agentId` from the start of that agent. The report of the agent comes as a message from that agent.
 
 1. Run `SCHEDULE finished --agent <agent id>`. It prints the `id` and the `stage` of the agent. If it exits with an error, the agent does not belong to this run. Ignore the message.
 2. Run `WORKTREE check --run-branch <branch>`. It finds a change that missed the work folder. If it exits with an error, go to "Stop the run".
@@ -252,14 +252,14 @@ The repository is not in a state that Relay can change safely. Change nothing mo
 If `begun` is not empty:
 
 1. Run `STATE pause --clear`. If it prints `"was_requested": true`, the user ran `/relay:pause`, and no new item began after that.
-2. Run `STATE report --run-id <run id> --branch <branch> --items <begun ids, comma-separated> --out .relay/runs/<run id>/RUN-REPORT.md`. If the run stopped for a pause request, add `--paused`.
+2. Run `STATE report --run-id <run id> --branch <branch> --items <begun ids, comma-separated> --out .relay/runs/<run id>/RUN-REPORT.md`. If step 1 printed `"was_requested": true`, add `--paused`. If it did not, leave `--paused` out, also after a `pause=after` item. `SCHEDULE notes` reports that pause.
 3. Run `SCHEDULE notes --out .relay/runs/<run id>/RUN-REPORT.md`, then `SCHEDULE outcome`. The first adds the limit, the cost, and the held items to the report. The second writes `outcome.json` with the time of each stage.
 4. Run `git add .relay QUEUE.md`, then `git commit` with the message `Add run report`.
 5. Run `relay-script proposals import`. It adds the proposals of this repository to the list that all repositories share. If it fails, show its error in your final message and continue. The report stays as it is.
 6. If `RUN-REPORT.md` has a `Quality debt`, `Not reviewed`, `Branch reviews`, or `Process proposals` section, read it. Read it now, because the next step can switch to a branch that does not have the report.
 7. If the instructions have `After run` and the user did not give `--stop-after`, run that step. A paused run and a run with blocked items run it too. With `--stop-after`, items are not complete.
 8. Run `STATE unlock --owner ${CLAUDE_SESSION_ID}`.
-9. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. For an item with the outcome `landed`, say that its code is on the run branch, and that the next run writes its test guide when its group is complete. Name the items with quality debt, the quick items that no agent reviewed, and the findings file of each branch review, give the number of prompt proposals, and say that `/relay:proposals` shows the open ones. If the run paused, say so, and say that `/relay:run` continues with the next item. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed. Give each worktree error that you kept.
+9. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. If an item is blocked, give its question. If an item has the outcome `landed`, say that its code is on the run branch. Say also that its test guide comes after its group is complete. Name the items with quality debt. Name the quick items, because no agent reviewed them. Give the findings file of each branch review. Give the number of prompt proposals, and say that `/relay:proposals` shows the open ones. If the run paused, say so, and say that `/relay:run` continues with the next item. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed. Give each worktree error that you kept.
 10. If `held` is not empty, name each held item with its reason. Say that they stay queued. If the run went one item at a time because the schedule was not usable, say why. If `begin_blocked` is not `null`, say that the budget stopped new items, and give its text. If `brake` is not `null`, say that the usage of the account lowered the limit, and give its text. If `paused_by` is not `null`, say that the run paused after that item, because it has `pause=after`. If `options_error` is not `null`, say that the run stopped before its item, and give its reason. Give each `STATE init` warning that you kept.
 11. If the instructions have `After run`, also say what happened to that step: done, failed with its reason, or skipped because of `--stop-after`. A failed step does not change the item commits. If the step ran, give the current branch from `git branch --show-current`.
 
