@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import relay_options as ro  # noqa: E402
 import relay_queue as rq  # noqa: E402
 import relay_schedule as sc  # noqa: E402
 import relay_state as rs  # noqa: E402
@@ -778,6 +779,79 @@ class CommandLineTests(unittest.TestCase):
         code, _, err = self.call("next")
         self.assertEqual(code, 1)
         self.assertIn("schedule init", err)
+
+
+def with_options(name, mark="~", problem=None, **options):
+    state = rs.ItemState(options=ro.Options(tuple(options.items())))
+    return sc.RunItem(name, line=1, title=name.upper(), mark=mark, state=state, scope=None, problem=problem)
+
+
+class PauseBarrierTests(unittest.TestCase):
+    def test_no_item_after_a_pause_item_begins(self):
+        items = [with_options("a", " "), with_options("b", " ", pause="after"), with_options("c", " ")]
+
+        result = plan(items, make_run("abc"))
+
+        self.assertEqual(kinds(result), [("begin", "a"), ("begin", "b")])
+        self.assertEqual(result.paused_by, "b")
+
+    def test_the_barrier_holds_while_the_pause_item_still_runs(self):
+        items = [with_options("a", pause="after"), with_options("b", " ")]
+
+        result = plan(items, make_run("ab", begun="a"))
+
+        self.assertEqual(kinds(result), [("stage", "a")])
+        self.assertEqual(result.paused_by, "a")
+
+    def test_a_blocked_pause_item_still_ends_the_run(self):
+        items = [with_options("a", "!", pause="after"), with_options("b", " ")]
+
+        result = plan(items, make_run("ab", begun="a"))
+
+        self.assertEqual((result.status, result.paused_by), ("done", "a"))
+
+    def test_a_pause_on_the_last_item_holds_nothing_back(self):
+        items = [with_options("a", " "), with_options("b", " ", pause="after")]
+
+        self.assertIsNone(plan(items, make_run("ab")).paused_by)
+
+    def test_an_item_with_a_bad_option_does_not_begin_nor_do_later_ones(self):
+        items = [with_options("a", " "), with_options("b", " ", problem="bad"), with_options("c", " ")]
+
+        result = plan(items, make_run("abc"))
+
+        self.assertEqual(kinds(result), [("begin", "a")])
+        self.assertEqual(result.options_error, {"id": "b", "reason": "bad"})
+        self.assertIsNone(result.paused_by)
+
+    def test_the_report_names_the_item_that_paused_the_run(self):
+        notes = sc.render_notes(make_run("ab"), [], None, paused_by="a")
+
+        self.assertIn("paused after item a", notes)
+
+
+class QueueOptionTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def items(self, *lines):
+        (self.root / "QUEUE.md").write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+        return sc.read_items(self.root, make_run(["a"]))
+
+    def test_an_item_that_has_not_started_takes_the_options_of_the_queue(self):
+        (item,) = self.items("- [ ] A  <!-- id: a -->", "      relay: pause=after")
+
+        self.assertTrue(item.options.pauses)
+
+    def test_stored_options_win_over_a_later_queue_edit(self):
+        folder = self.root / rs.ITEMS_DIR / "a"
+        rs.write_state(folder, rs.ItemState(options=ro.Options()))
+
+        (item,) = self.items("- [~] A  <!-- id: a -->", "      relay: pause=never")
+
+        self.assertEqual((item.options.pauses, item.problem), (False, None))
 
 
 if __name__ == "__main__":

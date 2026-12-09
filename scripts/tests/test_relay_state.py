@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import relay_instructions as ri  # noqa: E402
+import relay_options as ro  # noqa: E402
 import relay_queue as rq  # noqa: E402
 import relay_state as hs  # noqa: E402
 
@@ -969,6 +970,80 @@ class RunLockTests(unittest.TestCase):
             self.assertEqual(hs.main(["unlock", "--queue", queue, "--owner", "first"]), 0)
         self.assertEqual(json.loads(out.getvalue()), {"released": True})
         self.assertFalse(self.lock.exists())
+
+
+class InitTests(unittest.TestCase):
+    ID = "2026-12-06-a"
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.folder = Path(self.dir.name) / ".relay" / "items" / self.ID
+
+    def item(self, *details):
+        lines = [f"- [~] Add logging  <!-- id: {self.ID} -->\n", *(f"      {line}\n" for line in details)]
+        return rq.parse_items(lines)[0]
+
+    def request(self):
+        return (self.folder / hs.REQUEST_FILE).read_text(encoding="utf-8")
+
+    def test_stores_the_options_and_writes_the_request_without_them(self):
+        result = hs.init_item(self.folder, self.item("relay: pause=after", "Log the row count."))
+
+        self.assertEqual(result, {"options": {"pause": "after"}, "warning": None})
+        self.assertTrue(hs.read_state(self.folder).settings.pauses)
+        self.assertEqual(self.request(), "# Add logging\n\nLog the row count.\n")
+
+    def test_a_resumed_item_keeps_its_options_and_takes_the_new_text(self):
+        hs.init_item(self.folder, self.item("relay: pause=after", "Old text."))
+
+        result = hs.init_item(self.folder, self.item("New text."))
+
+        self.assertIn("differ", result["warning"])
+        self.assertEqual(result["options"], {"pause": "after"})
+        self.assertEqual(self.request(), "# Add logging\n\nNew text.\n")
+
+    def test_a_retry_reads_the_queue_again(self):
+        hs.init_item(self.folder, self.item("relay: pause=after"))
+        hs.write_state(self.folder, hs.reset_for_retry(hs.read_state(self.folder)))
+
+        result = hs.init_item(self.folder, self.item())
+
+        self.assertEqual(result, {"options": {}, "warning": None})
+
+    def test_a_bad_option_stores_nothing(self):
+        with self.assertRaisesRegex(hs.StateError, "bad option"):
+            hs.init_item(self.folder, self.item("relay: pause=soon"))
+        self.assertFalse(self.folder.exists())
+
+    def test_the_command_reads_the_queue(self):
+        queue = Path(self.dir.name) / "QUEUE.md"
+        queue.write_text(f"- [~] Add logging  <!-- id: {self.ID} -->\n", encoding="utf-8")
+
+        with redirect_stdout(StringIO()):
+            code = hs.main(["init", str(self.folder), "--queue", str(queue)])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.request(), "# Add logging\n")
+
+    def test_the_stored_options_stay_through_a_run_of_the_item_again(self):
+        stored = ro.Options((("pause", "after"),))
+        state = replace(FINISHED, options=stored)
+
+        again = hs.record_integration_failure(state, "conflict")
+
+        self.assertEqual(again.options, stored)
+        self.assertEqual(hs.ItemState.from_json(again.to_json()), again)
+
+
+class DryRunOptionTests(unittest.TestCase):
+    def test_a_bad_option_shows_in_place_of_the_stages(self):
+        item = rq.parse_items(["- [ ] A\n", "      relay: profile=quik\n"])[0]
+
+        text = hs.render_dry_run([(item, hs.ItemState())], {}, {})
+
+        self.assertIn("error: profile is one of", text)
+        self.assertNotIn("brief-writer", text)
 
 
 if __name__ == "__main__":

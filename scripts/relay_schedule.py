@@ -21,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 import relay_budget as rb
+import relay_options as ro
 import relay_queue as rq
 import relay_state as rs
 
@@ -272,6 +273,11 @@ class RunItem:
     state: rs.ItemState
     scope: tuple[str, ...] | None  # None while the plan is not written, or if its scope is not usable
     halt: bool = False  # the user asked to stop this item now
+    problem: str | None = None  # why the options of an item that has not started are not usable
+
+    @property
+    def options(self) -> ro.Options:
+        return self.state.settings
 
 
 @dataclass(frozen=True)
@@ -286,6 +292,8 @@ class Plan:
     busy: list[dict] = field(default_factory=list)  # the stages that agents work on now
     limit: int = 1  # the number of items that can run at the same time now
     begin_blocked: str | None = None  # why no new item starts
+    paused_by: str | None = None  # the item with `pause=after` that holds back later items
+    options_error: dict | None = None  # the item whose bad option holds back it and later items
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -371,8 +379,10 @@ def plan_next(
 
     held = _held_items(items, run, rules, by_id)
     held_ids = {entry["id"] for entry in held}
+    startable, barrier = _before_barrier(items, run)
     if begin_blocked is None:
-        actions += _begin_actions(items, run, rules, active, held_ids, paused, limit)
+        actions += _begin_actions(startable, items, run, rules, active, held_ids, paused, limit)
+    left_out = any(item.id not in run.begun and item.mark in (" ", "~") for item in items[len(startable) :])
 
     facts = {
         "waiting": waiting,
@@ -383,6 +393,8 @@ def plan_next(
         "busy": [{"id": name, "stage": busy.stage, "agent": busy.agent} for name, busy in run.busy.items()],
         "limit": limit,
         "begin_blocked": begin_blocked,
+        "paused_by": barrier.id if left_out and barrier and not barrier.problem else None,
+        "options_error": {"id": barrier.id, "reason": barrier.problem} if left_out and barrier and barrier.problem else None,
     }
     if actions:
         return Plan("actions", actions, **facts)
@@ -425,7 +437,22 @@ def _held_items(
     return [{"id": name, "reason": reason} for name, reason in held.items()]
 
 
+def _before_barrier(items: list[RunItem], run: RunState) -> tuple[list[RunItem], RunItem | None]:
+    """The items that can start in this run, and the item that holds back the others.
+
+    A `pause=after` item is the last one that starts. An item with a bad option does
+    not start, and neither do the items after it.
+    """
+    for position, item in enumerate(items):
+        if item.problem and item.id not in run.begun:
+            return items[:position], item
+        if item.options.pauses:
+            return items[: position + 1], item
+    return items, None
+
+
 def _begin_actions(
+    startable: list[RunItem],
     items: list[RunItem],
     run: RunState,
     rules: dict[str, Rule],
@@ -441,7 +468,7 @@ def _begin_actions(
     count = len(active)
     exclusive_running = any(rules.get(item.id, Rule()).exclusive for item in active)
     actions: list[dict] = []
-    for item in items:
+    for item in startable:
         if item.id in run.begun or item.id in held_ids or item.mark not in (" ", "~"):
             continue
         rule = rules.get(item.id, Rule())
@@ -513,7 +540,13 @@ def build_outcome(
     }
 
 
-def render_notes(run: RunState, held: list[dict], spent: float | None) -> str:
+def render_notes(
+    run: RunState,
+    held: list[dict],
+    spent: float | None,
+    paused_by: str | None = None,
+    options_error: dict | None = None,
+) -> str:
     """The part of the run report that the schedule adds."""
     lines = ["## Parallel run", ""]
     lines.append(f"- Limit: {run.limit} items at the same time.")
@@ -527,6 +560,16 @@ def render_notes(run: RunState, held: list[dict], spent: float | None) -> str:
         lines.append(f"- The session spent ${spent:.2f} in this run{budget}.")
     if run.begin_blocked:
         lines.append(f"- The budget stopped new items: {run.begin_blocked}.")
+    if paused_by:
+        lines.append(
+            f"- The run paused after item {paused_by}, because it has `pause=after`."
+            " Run `/relay:run` to continue."
+        )
+    if options_error:
+        lines.append(
+            f"- The run stopped before item {options_error['id']}, because of its options:"
+            f" {options_error['reason']}."
+        )
     if held:
         lines += ["", "### Items that stayed queued", ""]
         lines += [f"- {entry['id']}: {entry['reason']}" for entry in held]
@@ -577,10 +620,12 @@ def read_items(root: Path, run: RunState) -> list[RunItem]:
         if entry is None:
             continue  # The user can edit the queue during a run, so an item that left it is not an error.
         folder = root / rs.ITEMS_DIR / name
-        state = rs.read_state(folder)
+        stored = rs.read_state(folder)
+        problem = "; ".join(entry.parsed.problems) if stored.options is None and entry.parsed.problems else None
+        state = rs.with_queue_options(stored, entry)
         scope_text = _read_optional(folder / SCOPE_FILE) if "plan" in state.completed else None
         scope = parse_scope(scope_text) if scope_text is not None else None
-        result.append(RunItem(name, entry.line, entry.title, entry.mark, state, scope, name in halts))
+        result.append(RunItem(name, entry.line, entry.title, entry.mark, state, scope, name in halts, problem))
     return result
 
 
@@ -673,8 +718,9 @@ def add_notes(root: Path, run_id: str, report: Path, now: float) -> dict:
     items = read_items(root, run)
     session = rb.read_session(root, now)
     spent = rb.spent_usd(run.budget, session) if run.budget and session else None
-    held = plan_next(items, run, read_rules(root, run_id, run), None, True).held
-    rq.write_text(report, rq.read_queue(report).rstrip("\n") + "\n\n" + render_notes(run, held, spent))
+    plan = plan_next(items, run, read_rules(root, run_id, run), None, True)
+    notes = render_notes(run, plan.held, spent, plan.paused_by, plan.options_error)
+    rq.write_text(report, rq.read_queue(report).rstrip("\n") + "\n\n" + notes)
     return {"appended": str(report)}
 
 

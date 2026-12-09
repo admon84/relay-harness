@@ -22,6 +22,7 @@ PROFILES = {
 PAUSE_AFTER = "after"
 
 _OPTION_LINE = re.compile(r"\s*relay:(?P<option>.*)", re.IGNORECASE)
+_UNINDENTED_OPTION = re.compile(r"relay:\s*\w+\s*=", re.IGNORECASE)
 _GROUP_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 
@@ -117,6 +118,15 @@ class Details:
 
 def is_option_line(line: str) -> bool:
     return _OPTION_LINE.match(line) is not None
+
+
+def is_meant_as_option(line: str) -> bool:
+    """Whether a line outside every item was written as an option.
+
+    An unindented line counts only in the full `relay: key=` form, so that a note
+    that starts with "Relay:" stays a note.
+    """
+    return is_option_line(line) and (line[:1] in (" ", "\t") or _UNINDENTED_OPTION.match(line) is not None)
 
 
 def _read_option(option: str, values: dict[str, str]) -> None:

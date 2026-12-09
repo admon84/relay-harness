@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+import relay_options as ro
+
 if os.name == "nt":
     import msvcrt
 else:
@@ -67,14 +69,23 @@ class Item:
     def status(self) -> str:
         return STATUS_BY_MARK[self.mark]
 
+    @property
+    def parsed(self) -> ro.Details:
+        return ro.split_details(self.details)
+
     def to_json(self) -> dict:
-        return {
+        parsed = self.parsed
+        data = {
             "line": self.line,
             "status": self.status,
             "id": self.id,
             "title": self.title,
-            "details": "\n".join(self.details),
+            "details": "\n".join(parsed.text),
+            "options": parsed.options.to_json(),
         }
+        if parsed.problems:
+            data["option_problems"] = list(parsed.problems)
+        return data
 
 
 def split_lines(text: str) -> list[str]:
@@ -134,6 +145,28 @@ def pending_items(items: list[Item], skip: frozenset[str] = frozenset()) -> list
 
 def next_item(items: list[Item], skip: frozenset[str] = frozenset()) -> Item | None:
     return next(iter(pending_items(items, skip)), None)
+
+
+def _item_problems(item: Item) -> list[str]:
+    return [f"line {item.line} ({item.title}): {problem}" for problem in item.parsed.problems]
+
+
+def _orphan_option_lines(lines: list[str], items: list[Item]) -> list[str]:
+    """Option lines that no item owns, for example after a blank line that cuts them off."""
+    owned = {index for item in items for index in range(item.first, item.end)}
+    return [
+        f"line {index + 1}: this `relay:` line belongs to no item. Keep it indented, directly under its item"
+        for index, line in enumerate(lines)
+        if index not in owned and ro.is_meant_as_option(line)
+    ]
+
+
+def queue_problems(text: str) -> list[str]:
+    """Everything that stops a run before its first item. Done and blocked items are not tested."""
+    lines = split_lines(text)
+    items = parse_items(lines)
+    problems = [problem for item in pending_items(items) for problem in _item_problems(item)]
+    return problems + _orphan_option_lines(lines, items)
 
 
 def make_slug(title: str) -> str:
@@ -247,6 +280,11 @@ def add_item(text: str, body: str) -> str:
     if not parts:
         raise QueueError("the item text is empty")
     title, *detail_lines = parts
+    if ro.is_option_line(title):
+        raise QueueError("the first line is the title of the item, and it cannot be an option line")
+    problems = ro.split_details(detail_lines).problems
+    if problems:
+        raise QueueError(f"the item has a bad option, so the queue did not change: {'; '.join(problems)}")
     if not text.strip():
         text = NEW_FILE_HEADER
     eol = _detect_eol(text)
@@ -384,6 +422,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--file", type=Path, default=Path(DEFAULT_QUEUE_FILE), help="queue file path")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list", help="print all items as JSON")
+    commands.add_parser("validate", help="fail if an item to run has a bad option")
     next_command = commands.add_parser("next", help="print the item to work on next, or null")
     next_command.add_argument("--skip", default="", help="comma-separated item ids to pass over")
     start = commands.add_parser("start", help="give an item an id and mark it in progress")
@@ -448,7 +487,14 @@ def run(args: argparse.Namespace) -> None:
     elif args.command == "next":
         skip = frozenset(part for part in args.skip.split(",") if part)
         item = next_item(parse_items(split_lines(text)), skip)
+        if item and item.parsed.problems:
+            raise QueueError("; ".join(_item_problems(item)))
         print_json(item.to_json() if item else None)
+    elif args.command == "validate":
+        problems = queue_problems(text)
+        if problems:
+            raise QueueError("the queue has bad options:\n" + "\n".join(problems))
+        print_json({"valid": True})
     elif args.command == "clean" and not clean_done(text)[1]:
         _clean(args, text)  # writes nothing, so it needs no lock and creates no lock file
     else:
