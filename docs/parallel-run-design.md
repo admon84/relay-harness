@@ -1,6 +1,6 @@
 # Parallel run: design
 
-Status: proposed for 0.11.0. Build steps 1 to 3 are done, so items run one at a time in worktrees. One real run tested the normal path of step 3. The target branch is not built, and no build step names it.
+Status: proposed for 0.11.0. Build steps 1 to 4 are done, so items run at the same time in worktrees. One real run tested the normal path of step 3, and no real run tested step 4. The target branch is not built, and no build step names it.
 
 ## Goal
 
@@ -152,6 +152,13 @@ The hook cannot see a file that a shell command writes. The second safeguard fin
 - The script writes `integration.md` for a conflict, and the integration checker writes it for a failed test.
 - The write guard also covers `NotebookEdit`, and each agent that an item agent starts. It lets the retro writer add to `lessons.md`.
 - An item whose code is built, but whose worktree is gone, is blocked. A retry builds the code again.
+- `relay-script queue assign` gives every item of the run its id in `QUEUE.md` before the first item starts, because the schedule names items by id. The marks do not change.
+- The run state is in `.git/relay/runs/<run id>.json`. It holds the begun items, the agents at work, and the plans that an integrated item made old. `relay-script schedule` is the only code that writes it.
+- The orchestrator names each background agent in the run state, so that the message of an ended agent leads to its item and stage, also after the orchestrator lost its context.
+- An item implements only when no earlier active item may change the same files. A missing or wrong `scope.json` counts as an overlap with each earlier active item.
+- A plan that an overlapping item made old is written again once, after that item reached the run branch. `relay-script state replan` does this, and it writes the reason to `integration.md`.
+- The record commit of a blocked or stopped item waits while an integration runs, because a new commit on the run branch makes the prepared item old.
+- A schedule that is missing or wrong makes the run serial. The limit stays as set, but only one item is active.
 
 ## Tests that share a resource
 

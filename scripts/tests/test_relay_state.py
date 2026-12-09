@@ -234,6 +234,21 @@ class IntegrationFailureTests(unittest.TestCase):
         self.assertEqual(hs.reset_for_retry(state).integration_failures, ())
 
 
+class ReplanTests(unittest.TestCase):
+    def test_an_item_with_a_plan_and_no_code_plans_again(self):
+        state = hs.reset_for_replan(hs.ItemState(completed=("brief", "plan")))
+        self.assertEqual(stage_of(state), "plan")
+        self.assertEqual(state.completed, ("brief",))
+
+    def test_an_item_with_code_cannot_plan_again(self):
+        with self.assertRaises(hs.StateError):
+            hs.reset_for_replan(AFTER_IMPL)
+
+    def test_an_item_without_a_plan_cannot_plan_again(self):
+        with self.assertRaises(hs.StateError):
+            hs.reset_for_replan(hs.ItemState(completed=("brief",)))
+
+
 class RemainingStagesTests(unittest.TestCase):
     def test_fresh_item_has_every_stage(self):
         self.assertEqual(hs.remaining_stages(hs.ItemState()), list(hs.STAGES))
@@ -697,6 +712,17 @@ class CommandLineTests(unittest.TestCase):
         hs.write_state(self.folder, FINISHED)
         self.assertEqual(self.call("integration", str(self.folder), "conflict")[0], 0)
         self.assertEqual(json.loads(self.call("next", str(self.folder))[1])["stage"], "plan")
+
+    def test_replan_command_resets_the_plan_and_tells_the_plan_writer_why(self):
+        hs.write_state(self.folder, hs.ItemState(completed=("brief", "plan")))
+        self.assertEqual(self.call("replan", str(self.folder))[0], 0)
+        self.assertEqual(json.loads(self.call("next", str(self.folder))[1])["stage"], "plan")
+        self.assertIn("## Replan", (self.folder / hs.INTEGRATION_FILE).read_text(encoding="utf-8"))
+
+    def test_replan_command_changes_nothing_for_an_item_with_code(self):
+        hs.write_state(self.folder, AFTER_IMPL)
+        self.assertEqual(self.call("replan", str(self.folder))[0], 1)
+        self.assertFalse((self.folder / hs.INTEGRATION_FILE).exists())
 
     def test_message_prints_only_the_message_on_stdout(self):
         self.folder.mkdir(parents=True)

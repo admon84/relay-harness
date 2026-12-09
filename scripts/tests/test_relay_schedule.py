@@ -1,0 +1,590 @@
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import relay_queue as rq  # noqa: E402
+import relay_schedule as sc  # noqa: E402
+import relay_state as rs  # noqa: E402
+
+FINISHED = rs.ItemState(
+    completed=rs.DONE_STAGES, review=rs.LoopState(("pass",)), quality=rs.LoopState(("pass",))
+)
+PLANNED = ("brief", "plan")
+RETRO_NEXT = rs.ItemState(
+    completed=("brief", "plan", "impl", "test_guide"),
+    review=rs.LoopState(("pass",)),
+    quality=rs.LoopState(("pass",)),
+)
+
+
+def entry(name, state=rs.ItemState(), mark="~", scope=None):
+    return sc.RunItem(name, line=1, title=name.upper(), mark=mark, state=state, scope=scope)
+
+
+def make_run(names, begun=(), limit=3, **fields):
+    return sc.RunState(tuple(names), limit, begun=tuple(begun), **fields)
+
+
+def plan(items, run, rules=None, stop_after=None, paused=False):
+    return sc.plan_next(items, run, rules or {}, stop_after, paused)
+
+
+def kinds(result):
+    return [(action["action"], action["id"]) for action in result.actions]
+
+
+class LimitTests(unittest.TestCase):
+    def test_a_limit_is_a_whole_number_from_1_to_5(self):
+        for good in (1, 3, 5):
+            self.assertEqual(sc.parse_limit(good, "x"), good)
+        for bad in (0, 6, "3", 2.5, True, None):
+            with self.assertRaises(sc.ScheduleError):
+                sc.parse_limit(bad, "x")
+
+    def test_the_default_is_three(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(sc.choose_limit(Path(folder), None), 3)
+
+    def test_the_configuration_sets_the_limit_and_the_flag_replaces_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".relay").mkdir()
+            (root / rs.CONFIG_FILE).write_text('{"max_parallel": 2}', encoding="utf-8")
+            self.assertEqual(sc.choose_limit(root, None), 2)
+            self.assertEqual(sc.choose_limit(root, 4), 4)
+
+    def test_a_bad_configuration_stops_the_run_and_a_bad_flag_does_too(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".relay").mkdir()
+            (root / rs.CONFIG_FILE).write_text('{"max_parallel": 9}', encoding="utf-8")
+            with self.assertRaisesRegex(sc.ScheduleError, "max_parallel"):
+                sc.choose_limit(root, None)
+            with self.assertRaisesRegex(sc.ScheduleError, "--parallel"):
+                sc.choose_limit(root, 0)
+
+    def test_a_configuration_without_the_key_keeps_the_default(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".relay").mkdir()
+            (root / rs.CONFIG_FILE).write_text('{"proof_command": "make test"}', encoding="utf-8")
+            self.assertEqual(sc.choose_limit(root, None), 3)
+
+
+class ScheduleParseTests(unittest.TestCase):
+    IDS = ["a", "b", "c"]
+
+    def parse(self, data):
+        return sc.parse_schedule(json.dumps(data), self.IDS)
+
+    def entries(self, **changes):
+        base = {name: {"after": [], "exclusive": False, "reason": "No shared files."} for name in self.IDS}
+        base.update(changes)
+        return {"items": base}
+
+    def test_a_valid_schedule_gives_a_rule_for_each_item(self):
+        rules, problems = self.parse(self.entries(c={"after": ["a"], "exclusive": True, "reason": "Needs a."}))
+        self.assertEqual(problems, [])
+        self.assertEqual(rules["c"], sc.Rule(("a",), True, "Needs a."))
+
+    def test_after_and_exclusive_are_optional(self):
+        rules, problems = self.parse(self.entries(a={"reason": "Alone."}))
+        self.assertEqual((problems, rules["a"]), ([], sc.Rule((), False, "Alone.")))
+
+    def test_an_unknown_item_is_refused(self):
+        _, problems = self.parse(self.entries(z={"reason": "x"}))
+        self.assertIn("z is not an item of this run", problems)
+
+    def test_a_missing_entry_is_refused(self):
+        data = self.entries()
+        del data["items"]["b"]
+        self.assertIn("b has no entry", self.parse(data)[1])
+
+    def test_an_after_that_names_a_later_item_is_refused(self):
+        _, problems = self.parse(self.entries(a={"after": ["b"], "reason": "x"}))
+        self.assertTrue(any("a: after" in problem for problem in problems))
+
+    def test_an_after_that_names_itself_or_an_unknown_item_is_refused(self):
+        for name in ("b", "nope"):
+            _, problems = self.parse(self.entries(b={"after": [name], "reason": "x"}))
+            self.assertTrue(problems, name)
+
+    def test_a_missing_reason_or_a_wrong_type_is_refused(self):
+        for entry_data in ({"after": []}, {"reason": " "}, {"reason": "x", "exclusive": "yes"}, {"reason": "x", "after": "a"}):
+            self.assertTrue(self.parse(self.entries(b=entry_data))[1], entry_data)
+
+    def test_a_schedule_that_is_not_usable_gives_no_rules(self):
+        rules, problems = sc.parse_schedule("not json", self.IDS)
+        self.assertEqual(rules, {})
+        self.assertTrue(problems)
+        self.assertTrue(sc.parse_schedule("[]", self.IDS)[1])
+
+
+class ScopeTests(unittest.TestCase):
+    def test_a_scope_lists_files_and_folders(self):
+        self.assertEqual(sc.parse_scope('{"files": ["src/b.py", "./src/a.py", "docs/"]}'), ("docs", "src/a.py", "src/b.py"))
+
+    def test_a_scope_that_is_not_usable_is_unknown(self):
+        for text in (
+            "x",
+            "[]",
+            '{"files": []}',
+            '{"files": "a"}',
+            '{"files": [1]}',
+            '{"files": ["/etc/passwd"]}',
+            '{"files": ["C:/a"]}',
+            '{"files": ["../a"]}',
+            '{"files": ["."]}',
+            '{"files": [""]}',
+        ):
+            self.assertIsNone(sc.parse_scope(text), text)
+
+    def test_the_same_file_overlaps(self):
+        self.assertEqual(sc.overlap(("a/b.py",), ("a/b.py", "c.py")), "a/b.py")
+
+    def test_a_folder_covers_the_files_under_it_in_both_directions(self):
+        self.assertEqual(sc.overlap(("src",), ("src/a.py",)), "src/a.py")
+        self.assertEqual(sc.overlap(("src/a.py",), ("src",)), "src/a.py")
+
+    def test_a_name_that_only_starts_the_same_does_not_overlap(self):
+        self.assertIsNone(sc.overlap(("src",), ("srcs/a.py",)))
+        self.assertIsNone(sc.overlap(("a.py",), ("a.pyc",)))
+
+    def test_case_and_slash_style_do_not_hide_an_overlap(self):
+        self.assertTrue(sc.overlap(sc.parse_scope('{"files": ["Src\\\\A.py"]}'), sc.parse_scope('{"files": ["src/a.py"]}')))
+
+
+class BeginTests(unittest.TestCase):
+    def test_items_begin_in_run_order_up_to_the_limit(self):
+        items = [entry(name, mark=" ") for name in "abcd"]
+        result = plan(items, make_run("abcd", limit=2))
+        self.assertEqual(kinds(result), [("begin", "a"), ("begin", "b")])
+
+    def test_an_active_item_uses_a_place(self):
+        items = [entry("a"), entry("b", mark=" "), entry("c", mark=" ")]
+        result = plan(items, make_run("abc", begun="a", limit=2, busy={"a": sc.Busy("brief")}))
+        self.assertEqual(kinds(result), [("begin", "b")])
+
+    def test_a_serial_run_begins_one_item(self):
+        items = [entry(name, mark=" ") for name in "ab"]
+        result = plan(items, make_run("ab", serial="the schedule is not usable"))
+        self.assertEqual(kinds(result), [("begin", "a")])
+
+    def test_an_item_in_progress_from_an_earlier_run_begins_like_a_new_item(self):
+        result = plan([entry("a", mark="~")], make_run("a"))
+        self.assertEqual(result.actions[0]["status"], "in_progress")
+
+    def test_a_pause_begins_no_item_but_active_items_continue(self):
+        items = [entry("a", state=rs.ItemState(completed=("brief",))), entry("b", mark=" ")]
+        result = plan(items, make_run("ab", begun="a"), paused=True)
+        self.assertEqual(kinds(result), [("stage", "a")])
+
+    def test_an_exclusive_item_waits_until_no_item_is_active_and_holds_back_later_items(self):
+        rules = {"b": sc.Rule(exclusive=True, reason="x")}
+        items = [entry("a"), entry("b", mark=" "), entry("c", mark=" ")]
+        result = plan(items, make_run("abc", begun="a", busy={"a": sc.Busy("brief")}), rules)
+        self.assertEqual(result.actions, [])
+
+    def test_an_exclusive_item_begins_alone_and_blocks_all_that_follow(self):
+        rules = {"a": sc.Rule(exclusive=True, reason="x")}
+        items = [entry("a", mark=" "), entry("b", mark=" ")]
+        self.assertEqual(kinds(plan(items, make_run("ab"), rules)), [("begin", "a")])
+
+    def test_nothing_begins_while_an_exclusive_item_is_active(self):
+        rules = {"a": sc.Rule(exclusive=True, reason="x")}
+        items = [entry("a"), entry("b", mark=" ")]
+        result = plan(items, make_run("ab", begun="a", busy={"a": sc.Busy("brief")}), rules)
+        self.assertEqual(result.actions, [])
+
+    def test_an_item_waits_until_the_item_that_it_needs_is_on_the_run_branch(self):
+        rules = {"b": sc.Rule(("a",), reason="x")}
+        items = [entry("a"), entry("b", mark=" "), entry("c", mark=" ")]
+        busy = {"a": sc.Busy("brief")}
+        result = plan(items, make_run("abc", begun="a", busy=busy), rules)
+        self.assertEqual(kinds(result), [("begin", "c")])
+        items[0] = entry("a", mark="x")
+        result = plan(items, make_run("abc", begun="a"), rules)
+        self.assertEqual(kinds(result), [("begin", "b"), ("begin", "c")])
+
+    def test_an_item_stays_queued_if_the_item_that_it_needs_is_blocked_and_so_does_a_third(self):
+        rules = {"b": sc.Rule(("a",), reason="x"), "c": sc.Rule(("b",), reason="x")}
+        items = [entry("a", mark="!"), entry("b", mark=" "), entry("c", mark=" ")]
+        result = plan(items, make_run("abc", begun="a"), rules)
+        self.assertEqual(result.actions, [])
+        self.assertEqual([entry["id"] for entry in result.held], ["b", "c"])
+        self.assertIn("blocked", result.held[0]["reason"])
+        self.assertEqual(result.status, "done")
+
+    def test_an_item_stays_queued_if_the_item_that_it_needs_stopped(self):
+        rules = {"b": sc.Rule(("a",), reason="x")}
+        items = [entry("a"), entry("b", mark=" ")]
+        result = plan(items, make_run("ab", begun="a", stopped=("a",)), rules)
+        self.assertEqual([entry["id"] for entry in result.held], ["b"])
+
+    def test_a_needed_item_that_left_the_queue_holds_the_item(self):
+        rules = {"b": sc.Rule(("a",), reason="x")}
+        result = plan([entry("b", mark=" ")], make_run("ab"), rules)
+        self.assertIn("left the queue", result.held[0]["reason"])
+
+
+class StageTests(unittest.TestCase):
+    def test_each_idle_active_item_gets_its_next_stage(self):
+        items = [entry("a"), entry("b", state=rs.ItemState(completed=("brief",)))]
+        result = plan(items, make_run("ab", begun="ab"))
+        self.assertEqual(result.actions, [
+            {"action": "stage", "id": "a", "stage": "brief"},
+            {"action": "stage", "id": "b", "stage": "plan"},
+        ])
+
+    def test_an_item_with_an_agent_gets_no_new_stage(self):
+        result = plan([entry("a")], make_run("a", begun="a", busy={"a": sc.Busy("brief", "x1")}))
+        self.assertEqual((result.status, result.actions), ("waiting", []))
+
+    def test_an_item_that_is_not_begun_gets_no_stage(self):
+        self.assertEqual(plan([entry("a")], make_run("a")).actions[0]["action"], "begin")
+
+    def test_a_stop_after_makes_a_stop_action(self):
+        items = [entry("a", state=rs.ItemState(completed=("brief",)))]
+        result = plan(items, make_run("a", begun="a"), stop_after="brief")
+        self.assertEqual(kinds(result), [("stop", "a")])
+
+    def test_a_stopped_item_is_not_active_and_its_place_is_free(self):
+        items = [entry("a", state=rs.ItemState(completed=("brief",))), entry("b", mark=" ")]
+        result = plan(items, make_run("ab", begun="a", stopped=("a",), limit=1), stop_after="brief")
+        self.assertEqual(kinds(result), [("begin", "b")])
+
+    def test_a_blocked_step_makes_a_block_action_with_its_reason(self):
+        state = rs.ItemState(completed=rs.DONE_STAGES, integration_failures=("conflict", "conflict"))
+        result = plan([entry("a", state=state)], make_run("a", begun="a"))
+        self.assertEqual(result.actions[0]["action"], "block")
+        self.assertIn("did not fit", result.actions[0]["reason"])
+
+    def test_only_one_retro_runs_at_a_time(self):
+        items = [entry("a", state=RETRO_NEXT), entry("b", state=RETRO_NEXT)]
+        result = plan(items, make_run("ab", begun="ab"))
+        self.assertEqual(kinds(result), [("stage", "a")])
+        self.assertEqual(result.waiting[0]["id"], "b")
+
+    def test_a_retro_waits_while_another_retro_runs(self):
+        items = [entry("a", state=RETRO_NEXT), entry("b", state=rs.ItemState())]
+        busy = {"b": sc.Busy("retro", "x1")}
+        result = plan(items, make_run("ab", begun="ab", busy=busy))
+        self.assertEqual(result.actions, [])
+        self.assertEqual(result.waiting[0]["id"], "a")
+
+    def test_other_stages_run_at_the_same_time(self):
+        items = [entry("a", state=rs.ItemState(completed=("brief", "plan", "impl"))), entry("b")]
+        result = plan(items, make_run("ab", begun="ab"))
+        self.assertEqual([action["stage"] for action in result.actions], ["review", "brief"])
+
+
+class ImplementationGateTests(unittest.TestCase):
+    def planned(self, name, files):
+        return entry(name, state=rs.ItemState(completed=PLANNED), scope=files)
+
+    def test_an_item_with_other_files_than_an_earlier_item_implements_at_once(self):
+        items = [self.planned("a", ("src/a.py",)), self.planned("b", ("src/b.py",))]
+        result = plan(items, make_run("ab", begun="ab"))
+        self.assertEqual(kinds(result), [("stage", "a"), ("stage", "b")])
+
+    def test_an_item_waits_for_an_earlier_item_with_the_same_file(self):
+        items = [self.planned("a", ("src/a.py",)), self.planned("b", ("src/a.py", "src/b.py"))]
+        result = plan(items, make_run("ab", begun="ab"))
+        self.assertEqual(kinds(result), [("stage", "a")])
+        self.assertIn("src/a.py", result.waiting[0]["reason"])
+
+    def test_an_earlier_item_never_waits_for_a_later_item(self):
+        items = [self.planned("a", ("src/a.py",)), self.planned("b", ("src/a.py",))]
+        self.assertEqual(kinds(plan(items, make_run("ab", begun="ab")))[0], ("stage", "a"))
+
+    def test_an_item_waits_while_the_scope_of_an_earlier_item_is_not_known(self):
+        items = [entry("a", state=rs.ItemState(completed=("brief",))), self.planned("b", ("src/b.py",))]
+        result = plan(items, make_run("ab", begun="ab"))
+        self.assertEqual(kinds(result), [("stage", "a")])
+        self.assertIn("not known", result.waiting[0]["reason"])
+
+    def test_an_item_with_no_usable_scope_waits_for_every_earlier_active_item(self):
+        items = [self.planned("a", ("src/a.py",)), self.planned("b", None)]
+        result = plan(items, make_run("ab", begun="ab"))
+        self.assertEqual(kinds(result), [("stage", "a")])
+
+    def test_an_item_with_no_usable_scope_goes_on_if_no_earlier_item_is_active(self):
+        result = plan([self.planned("a", None)], make_run("a", begun="a"))
+        self.assertEqual(kinds(result), [("stage", "a")])
+
+    def test_an_earlier_item_on_the_run_branch_no_longer_holds_the_item(self):
+        items = [entry("a", mark="x", scope=("src/a.py",)), self.planned("b", ("src/a.py",))]
+        result = plan(items, make_run("ab", begun="ab"))
+        self.assertEqual(kinds(result), [("stage", "b")])
+
+    def test_the_gate_covers_only_the_first_implementation(self):
+        state = rs.ItemState(completed=("brief", "plan", "impl"))
+        items = [self.planned("a", ("src/a.py",)), entry("b", state=state, scope=("src/a.py",))]
+        self.assertEqual(kinds(plan(items, make_run("ab", begun="ab"))), [("stage", "a"), ("stage", "b")])
+
+    def test_a_plan_that_an_integrated_item_made_old_is_written_again(self):
+        items = [self.planned("a", ("src/a.py",))]
+        result = plan(items, make_run("a", begun="a", stale=("a",)))
+        self.assertEqual(kinds(result), [("replan", "a")])
+
+
+class IntegrationTests(unittest.TestCase):
+    def finished(self, name, mark="~"):
+        return entry(name, state=FINISHED, mark=mark)
+
+    def test_a_finished_item_integrates(self):
+        self.assertEqual(kinds(plan([self.finished("a")], make_run("a", begun="a"))), [("integrate", "a")])
+
+    def test_one_item_integrates_at_a_time(self):
+        items = [self.finished("a"), self.finished("b")]
+        result = plan(items, make_run("ab", begun="ab"))
+        self.assertEqual(kinds(result), [("integrate", "a")])
+        self.assertEqual(result.waiting[0]["id"], "b")
+
+    def test_a_finished_item_waits_while_an_integration_runs(self):
+        items = [self.finished("a"), entry("b", state=FINISHED)]
+        result = plan(items, make_run("ab", begun="ab", busy={"a": sc.Busy("integrate", "x1")}))
+        self.assertEqual(result.actions, [])
+
+    def test_a_finished_item_waits_for_an_earlier_item_that_is_still_active(self):
+        items = [entry("a"), self.finished("b")]
+        result = plan(items, make_run("ab", begun="ab", busy={"a": sc.Busy("impl", "x1")}))
+        self.assertEqual(result.actions, [])
+        self.assertIn("a comes first", result.waiting[0]["reason"])
+
+    def test_a_blocked_earlier_item_does_not_hold_a_finished_item(self):
+        items = [entry("a", mark="!"), self.finished("b")]
+        self.assertEqual(kinds(plan(items, make_run("ab", begun="ab"))), [("integrate", "b")])
+
+    def test_an_earlier_item_that_has_not_begun_does_not_hold_a_finished_item(self):
+        items = [entry("a", mark=" "), self.finished("b")]
+        result = plan(items, make_run("ab", begun="b", limit=1))
+        self.assertEqual(kinds(result), [("integrate", "b")])
+
+    def test_the_record_commit_of_a_blocked_item_waits_for_an_integration(self):
+        state = rs.ItemState(completed=rs.DONE_STAGES, integration_failures=("conflict", "conflict"))
+        items = [self.finished("a"), entry("b", state=state)]
+        result = plan(items, make_run("ab", begun="ab"))
+        self.assertEqual(kinds(result), [("integrate", "a")])
+        self.assertIn("integration", result.waiting[0]["reason"])
+
+    def test_the_record_commit_of_a_blocked_item_waits_while_an_integration_runs(self):
+        state = rs.ItemState(completed=rs.DONE_STAGES, integration_failures=("conflict", "conflict"))
+        items = [self.finished("a"), entry("b", state=state)]
+        result = plan(items, make_run("ab", begun="ab", busy={"a": sc.Busy("integrate")}))
+        self.assertEqual(result.actions, [])
+
+
+class StatusTests(unittest.TestCase):
+    def test_the_run_is_done_if_nothing_is_left(self):
+        items = [entry("a", mark="x")]
+        self.assertEqual(plan(items, make_run("a", begun="a")).status, "done")
+
+    def test_the_run_waits_while_an_agent_works(self):
+        items = [entry("a")]
+        result = plan(items, make_run("a", begun="a", busy={"a": sc.Busy("brief", "x1")}))
+        self.assertEqual(result.status, "waiting")
+
+
+class FactsTests(unittest.TestCase):
+    def test_the_plan_names_the_begun_and_landed_items_and_the_busy_agents(self):
+        items = [entry("a", mark="x"), entry("b", state=rs.ItemState(completed=("brief",)))]
+        run = make_run("ab", begun="ab", landed=("a",), busy={"b": sc.Busy("plan", "x7")})
+        result = plan(items, run).to_json()
+        self.assertEqual(result["begun"], ["a", "b"])
+        self.assertEqual(result["landed"], ["a"])
+        self.assertEqual(result["busy"], [{"id": "b", "stage": "plan", "agent": "x7"}])
+
+
+class RunStateTests(unittest.TestCase):
+    def test_a_stage_that_starts_makes_the_item_busy_and_a_new_plan_clears_the_old_plan_mark(self):
+        run = sc.mark_busy(make_run("a", stale=("a",)), "a", "plan", "x1")
+        self.assertEqual(run.busy["a"], sc.Busy("plan", "x1"))
+        self.assertEqual(run.stale, ())
+
+    def test_another_stage_keeps_the_old_plan_mark(self):
+        self.assertEqual(sc.mark_busy(make_run("a", stale=("a",)), "a", "brief", None).stale, ("a",))
+
+    def test_an_item_cannot_start_two_stages(self):
+        run = sc.mark_busy(make_run("a"), "a", "brief", None)
+        with self.assertRaises(sc.ScheduleError):
+            sc.mark_busy(run, "a", "plan", None)
+
+    def test_two_items_cannot_integrate_at_the_same_time(self):
+        run = sc.mark_busy(make_run("ab"), "a", sc.INTEGRATE_STAGE, None)
+        with self.assertRaisesRegex(sc.ScheduleError, "another item is integrating"):
+            sc.mark_busy(run, "b", sc.INTEGRATE_STAGE, None)
+
+    def test_the_agent_of_a_stage_can_be_named_after_it_started(self):
+        run = sc.mark_agent(sc.mark_busy(make_run("a"), "a", "brief", None), "a", "x1")
+        self.assertEqual(run.busy["a"].agent, "x1")
+
+    def test_a_finished_agent_names_its_item_and_stage_and_frees_the_item(self):
+        run = sc.mark_busy(make_run("ab"), "b", "review", "x2")
+        run, name, busy = sc.mark_finished(run, "x2")
+        self.assertEqual((name, busy.stage, run.busy), ("b", "review", {}))
+
+    def test_an_unknown_agent_is_an_error(self):
+        with self.assertRaises(sc.ScheduleError):
+            sc.mark_finished(make_run("a"), "nobody")
+
+    def test_an_item_that_is_not_in_the_run_is_an_error(self):
+        for change in (sc.mark_begun, sc.mark_stopped, sc.mark_idle):
+            with self.assertRaises(sc.ScheduleError):
+                change(make_run("a"), "z")
+
+    def test_the_state_survives_a_round_trip_through_json(self):
+        run = sc.mark_busy(sc.mark_begun(make_run("ab", serial="why", stale=("b",)), "a"), "a", "brief", "x1")
+        self.assertEqual(sc.RunState.from_json(json.loads(json.dumps(run.to_json()))), run)
+
+
+class LandedTests(unittest.TestCase):
+    def test_an_item_that_planned_the_same_files_must_plan_again(self):
+        landed = entry("a", mark="x", scope=("src/a.py",))
+        waiting = entry("b", state=rs.ItemState(completed=PLANNED), scope=("src/a.py",))
+        other = entry("c", state=rs.ItemState(completed=PLANNED), scope=("src/c.py",))
+        run = sc.landed([landed, waiting, other], make_run("abc", begun="abc"), "a")
+        self.assertEqual(run.stale, ("b",))
+
+    def test_an_item_with_no_usable_scope_must_plan_again(self):
+        landed = entry("a", mark="x", scope=("src/a.py",))
+        waiting = entry("b", state=rs.ItemState(completed=PLANNED), scope=None)
+        self.assertEqual(sc.landed([landed, waiting], make_run("ab", begun="ab"), "a").stale, ("b",))
+
+    def test_an_item_with_code_or_without_a_plan_keeps_its_plan(self):
+        landed = entry("a", mark="x", scope=("src/a.py",))
+        coded = entry("b", state=rs.ItemState(completed=("brief", "plan", "impl")), scope=("src/a.py",))
+        unplanned = entry("c", state=rs.ItemState(completed=("brief",)), scope=None)
+        self.assertEqual(sc.landed([landed, coded, unplanned], make_run("abc", begun="abc"), "a").stale, ())
+
+    def test_the_landed_items_are_recorded_in_order(self):
+        items = [entry("a", mark="x"), entry("b", mark="x")]
+        run = sc.landed(items, make_run("ab", begun="ab"), "b")
+        self.assertEqual(sc.landed(items, run, "a").landed, ("b", "a"))
+        self.assertEqual(sc.landed(items, run, "b").landed, ("b",))
+
+    def test_an_item_with_an_agent_at_work_is_left_alone(self):
+        landed = entry("a", mark="x", scope=("src/a.py",))
+        working = entry("b", state=rs.ItemState(completed=PLANNED), scope=("src/a.py",))
+        run = make_run("ab", begun="ab", busy={"b": sc.Busy("impl", "x1")})
+        self.assertEqual(sc.landed([landed, working], run, "a").stale, ())
+
+
+class CommandLineTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name)
+        (self.root / ".git").mkdir()
+        (self.root / "QUEUE.md").write_text(
+            "- [ ] A  <!-- id: a -->\n- [ ] B  <!-- id: b -->\n- [ ] C  <!-- id: c -->\n", encoding="utf-8"
+        )
+
+    def call(self, *args):
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = sc.main(["--root", str(self.root), "--run-id", "r1", *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def json_of(self, *args):
+        code, out, err = self.call(*args)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
+
+    def write_schedule(self, data):
+        folder = self.root / ".relay" / "runs" / "r1"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / sc.SCHEDULE_FILE).write_text(json.dumps(data), encoding="utf-8")
+
+    def good_schedule(self):
+        return {"items": {name: {"reason": "Independent."} for name in "abc"}}
+
+    def test_init_chooses_the_limit_and_asks_for_a_schedule(self):
+        result = self.json_of("init", "--items", "a,b,c")
+        self.assertEqual((result["limit"], result["needs_schedule"]), (3, True))
+        self.assertTrue((self.root / ".relay" / "runs" / "r1").is_dir())
+
+    def test_the_state_file_is_in_the_git_folder_so_it_is_never_committed(self):
+        self.json_of("init", "--items", "a,b")
+        self.assertTrue((self.root / ".git" / "relay" / "runs" / "r1.json").exists())
+        self.assertFalse((self.root / ".relay" / "runs" / "r1.json").exists())
+
+    def test_a_run_with_one_item_or_a_limit_of_1_needs_no_schedule(self):
+        self.assertFalse(self.json_of("init", "--items", "a")["needs_schedule"])
+        result = self.json_of("init", "--items", "a,b", "--parallel", "1")
+        self.assertEqual((result["needs_schedule"], result["serial"]), (False, "the limit is 1"))
+
+    def test_a_bad_limit_stops_the_run(self):
+        code, _, err = self.call("init", "--items", "a,b", "--parallel", "6")
+        self.assertEqual(code, 1)
+        self.assertIn("from 1 to 5", err)
+
+    def test_a_usable_schedule_lets_three_items_begin(self):
+        self.json_of("init", "--items", "a,b,c")
+        self.write_schedule(self.good_schedule())
+        self.assertTrue(self.json_of("check")["valid"])
+        actions = self.json_of("next")["actions"]
+        self.assertEqual([action["id"] for action in actions], ["a", "b", "c"])
+
+    def test_a_missing_schedule_makes_the_run_serial(self):
+        self.json_of("init", "--items", "a,b,c")
+        result = self.json_of("check")
+        self.assertFalse(result["valid"])
+        self.assertEqual([action["id"] for action in self.json_of("next")["actions"]], ["a"])
+
+    def test_a_schedule_that_is_not_usable_makes_the_run_serial(self):
+        self.json_of("init", "--items", "a,b,c")
+        self.write_schedule({"items": {"a": {"reason": "x", "after": ["c"]}}})
+        self.assertFalse(self.json_of("check")["valid"])
+        self.assertEqual(len(self.json_of("next")["actions"]), 1)
+
+    def test_next_needs_a_schedule_check_first_in_a_parallel_run(self):
+        self.json_of("init", "--items", "a,b,c")
+        code, _, err = self.call("next")
+        self.assertEqual(code, 1)
+        self.assertIn("schedule", err)
+
+    def test_the_run_goes_from_begin_to_a_stage_to_waiting(self):
+        self.json_of("init", "--items", "a,b", "--parallel", "1")
+        first = self.json_of("next")["actions"][0]
+        self.assertEqual((first["action"], first["id"], first["line"], first["status"]), ("begin", "a", 1, "queued"))
+        rq.update_queue(self.root / "QUEUE.md", lambda text: rq.start_item(text, 1, rq.date(2026, 12, 9))[0])
+        self.json_of("begin", "a")
+        self.assertEqual(self.json_of("next")["actions"], [{"action": "stage", "id": "a", "stage": "brief"}])
+        self.json_of("busy", "a", "brief", "--agent", "x1")
+        self.assertEqual(self.json_of("next")["status"], "waiting")
+        self.assertEqual(self.json_of("finished", "--agent", "x1"), {"id": "a", "stage": "brief"})
+        self.assertEqual(self.json_of("next")["actions"][0]["stage"], "brief")
+
+    def test_a_pause_request_stops_new_items(self):
+        self.json_of("init", "--items", "a,b", "--parallel", "1")
+        (self.root / rs.PAUSE_FILE).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / rs.PAUSE_FILE).write_text("", encoding="utf-8")
+        self.assertEqual(self.json_of("next")["status"], "done")
+
+    def test_the_agent_of_a_busy_stage_can_be_named_later(self):
+        self.json_of("init", "--items", "a,b", "--parallel", "1")
+        self.json_of("begin", "a")
+        self.json_of("busy", "a", "brief")
+        self.json_of("agent", "a", "x9")
+        self.assertEqual(self.json_of("finished", "--agent", "x9")["id"], "a")
+
+    def test_an_item_that_left_the_queue_is_skipped(self):
+        self.json_of("init", "--items", "a,b", "--parallel", "1")
+        (self.root / "QUEUE.md").write_text("- [ ] B  <!-- id: b -->\n", encoding="utf-8")
+        self.assertEqual(self.json_of("next")["actions"][0]["id"], "b")
+
+    def test_a_state_error_exits_with_1(self):
+        code, _, err = self.call("next")
+        self.assertEqual(code, 1)
+        self.assertIn("schedule init", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

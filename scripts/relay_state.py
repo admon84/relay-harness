@@ -22,6 +22,7 @@ import relay_queue as rq
 STATE_FILE = "state.json"
 ITEMS_DIR = Path(".relay") / "items"
 PAUSE_FILE = Path(".relay") / "PAUSE"
+CONFIG_FILE = Path(".relay") / "config.json"
 RUN_LOCK_FILE = "RUN.lock"
 MAX_FIX_ROUNDS = 2
 MAX_INTEGRATION_FAILURES = 2
@@ -47,6 +48,7 @@ MANUAL_TEST_FILE = "06-manual-test.md"
 RETRO_FILE = "07-retro.md"
 REQUEST_FILE = "00-request.md"
 COMMIT_MESSAGE_FILE = "commit-message.txt"
+INTEGRATION_FILE = "integration.md"
 COMMIT_TITLE_MAX_LENGTH = 72
 WIP_TITLE_SUFFIX = " (work in progress)"
 PROPOSALS_HEADING = "Prompt proposals"
@@ -223,6 +225,27 @@ def reset_for_retry(state: ItemState) -> ItemState:
     """
     kept = tuple(stage for stage in state.completed if stage in ("brief", "plan"))
     return ItemState(completed=kept)
+
+
+def reset_for_replan(state: ItemState) -> ItemState:
+    """Plan again. An item that the run branch took in changed code that this plan reads.
+
+    Only an item without code can plan again: after the implementation, the
+    integration test finds the same problem.
+    """
+    if state.completed != ("brief", "plan"):
+        raise StateError("only an item with a brief and a plan, and no code, can plan again")
+    return replace(state, completed=("brief",))
+
+
+def note_replan(folder: Path) -> None:
+    """Tell the plan writer why the plan must be written again."""
+    note = folder / INTEGRATION_FILE
+    entry = (
+        "## Replan\n\nAn item that the run branch took in changed code that this plan reads."
+        " Read the code again, and write the plan again.\n\n"
+    )
+    rq.write_text(note, rq.read_queue(note) + entry)
 
 
 def record_integration_failure(state: ItemState, failure: str) -> ItemState:
@@ -676,6 +699,8 @@ def build_parser() -> argparse.ArgumentParser:
     message.add_argument("--wip", action="store_true", help="mark the title as work in progress")
     retry = commands.add_parser("retry", help="restart a blocked item that the user answered")
     add_folder(retry)
+    replan = commands.add_parser("replan", help="plan again, because the run branch changed while the item waited")
+    add_folder(replan)
     show = commands.add_parser("show", help="print the state as JSON")
     add_folder(show)
 
@@ -773,6 +798,9 @@ def run_item_command(args: argparse.Namespace) -> None:
     elif args.command == "retry":
         archive_blocked_note(args.folder)
         state = reset_for_retry(state)
+    elif args.command == "replan":
+        state = reset_for_replan(state)
+        note_replan(args.folder)
     elif args.command == "commit":
         state = replace(state, commit=args.hash)
     elif args.command == "integration":

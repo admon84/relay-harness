@@ -60,6 +60,22 @@ describe('write guard', () => {
     expect(answer.deny).toContain('outside the work folder')
   })
 
+  test('the scheduler writes in the run folder and nowhere else', async ($, on) => {
+    engine(on)
+    await spawn($, 'relay:scheduler', 'Run folder: C:\\repo\\.relay\\runs\\r1\nRun id: r1')
+
+    expect(await isDenied($, 'C:\\repo\\.relay\\runs\\r1\\schedule.json', 'a1')).toBe(false)
+    expect(await isDenied($, 'C:\\repo\\.relay\\runs\\r2\\schedule.json', 'a1')).toBe(true)
+    expect(await isDenied($, 'C:\\repo\\QUEUE.md', 'a1')).toBe(true)
+  })
+
+  test('a scheduler without a run folder is not limited', async ($, on) => {
+    engine(on)
+    await spawn($, 'relay:scheduler', 'Run id: r1')
+
+    expect(await isDenied($, 'C:\\repo\\src\\app.ts', 'a1')).toBe(false)
+  })
+
   test('only the retro writer adds to the lessons', async ($, on) => {
     engine(on)
     await spawn($, 'relay:retro-writer')

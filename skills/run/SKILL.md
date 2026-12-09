@@ -1,29 +1,31 @@
 ---
 name: run
-description: Process the Relay queue. Each queued item goes through brief, plan, implementation, review, quality review, a manual test guide, and a retro, with a fresh agent for each stage.
-argument-hint: "[--max N] [--dry-run] [--stop-after brief|plan|impl]"
+description: Process the Relay queue. Each queued item goes through brief, plan, implementation, review, quality review, a manual test guide, and a retro, with a fresh agent for each stage. Items that touch different files run at the same time.
+argument-hint: "[--max N] [--parallel N] [--dry-run] [--stop-after brief|plan|impl]"
 disable-model-invocation: true
 model: sonnet
-allowed-tools: Bash(relay-script *) Bash(git *) Read Write Glob
+allowed-tools: Bash(relay-script *) Bash(git *) Read Write Glob TaskStop
 ---
 
 # Run the queue
 
-You are the orchestrator. You do not write briefs, plans, code, or reviews. You start stage agents, read their one-line status, and move the queue forward. The scripts decide which stage comes next.
+You are the orchestrator. You do not write briefs, plans, code, or reviews. You start stage agents, read their one-line status, and move the queue forward. The scripts decide which stage comes next, and which items run at the same time.
 
 Arguments: `$ARGUMENTS`
 
-- `--max N`: stop after N items finish, block, or stop. Without it, process every queued item.
+- `--max N`: take only the first N items of the queue. Without it, take every queued item.
+- `--parallel N`: run up to N items at the same time, from 1 to 5. It replaces `max_parallel` in `.relay/config.json`. Without both, the limit is 3.
 - `--dry-run`: print the plan and stop. Make no model calls and no changes.
 - `--stop-after brief|plan|impl`: stop each item after that stage. The item stays in progress, and the next run continues it.
 
 ## Rules
 
-- Only `QUEUE` and `WORKTREE land` change `QUEUE.md`. Only `STATE` changes `state.json`. Never edit either file yourself.
+- Only `QUEUE` and `WORKTREE land` change `QUEUE.md`. Only `STATE` changes `state.json`. Only `SCHEDULE` changes the run state. Never edit these files yourself.
 - Never push. Never commit to `main` or `master`.
-- Start one stage agent at a time. Never run two at the same time.
+- Start each stage agent in the background (`run_in_background` true). If one `SCHEDULE next` result has several stage actions, start all their agents in one message. The scheduler and the `relay:hook-runner` agent are the exceptions: start them in the foreground.
+- After you start agents, you wait. Do not poll, do not sleep, and do not read files. End your turn with one short line. A message from an agent that ended wakes you.
 - Do not read the artifacts that the stage agents write. If you must write `blocked.md`, you can read the last round of `04-review.md` or `05-quality.md`.
-- Do not ask the user questions during the run. A stage that cannot continue blocks the item, and you go to the next item.
+- Do not ask the user questions during the run. A stage that cannot continue blocks the item, and the other items go on.
 - Never repair a git problem yourself. Do not run `git stash`, `git reset`, `git clean`, `git merge`, or `git rebase`.
 
 Run every command with the Bash tool. Shorthand used below:
@@ -32,15 +34,16 @@ Run every command with the Bash tool. Shorthand used below:
 QUEUE = relay-script queue
 STATE = relay-script state
 WORKTREE = relay-script worktree
+SCHEDULE = relay-script schedule --run-id <run id>
 ```
 
 `<folder>` means the item folder `.relay/items/<id>` in the repository root. `<branch>` means the run branch.
 
-Each item changes code only in its own git worktree, a second working folder of the repository. When the item is complete, its commit reaches the run branch.
+Each item changes code only in its own git worktree, a second working folder of the repository. When the item is complete, its commit reaches the run branch. Items reach the run branch one at a time.
 
 ## Project instructions
 
-A project can add its own steps in `.relay/instructions.md`, at the hook points `Before run` and `After run`. To run the step of a hook point, start `relay:hook-runner` with this prompt:
+A project can add its own steps in `.relay/instructions.md`, at the hook points `Before run` and `After run`. To run the step of a hook point, start `relay:hook-runner` in the foreground with this prompt:
 
 ```
 Hook point: <Before run or After run>
@@ -74,46 +77,66 @@ From here on, every way to end the run includes `STATE unlock --owner ${CLAUDE_S
    - If the branch name starts with `relay/run-`, stay on it.
    - Otherwise create and switch to `relay/run-<YYYY-MM-DD>-<n>`. Use `git branch --list "relay/run-<YYYY-MM-DD>-*"` to count existing branches. `n` is that count plus one.
 7. The run id is the branch name without the `relay/run-` prefix.
+8. Run `QUEUE assign`. If the user gave `--max`, add `--max N`. It gives each item of the run an id, and prints the items in run order. If the list is empty, there is nothing to run. Go to the last paragraph of Step 3.
+9. Run `SCHEDULE init --items <ids, comma-separated>`. If the user gave `--parallel`, add `--parallel N`. If it exits with an error, run `STATE unlock --owner ${CLAUDE_SESSION_ID}`, show the error, and stop.
+10. If `needs_schedule` is true, start `relay:scheduler` in the foreground with these two lines and nothing else:
 
-## Step 2: Process items
+```
+Run folder: <run_folder from init>
+Items: <ids, comma-separated>
+```
 
-Keep a list of the ids that you handled in this run, and a list of the ids whose code reached the run branch. Repeat the steps below until `QUEUE next --skip <handled ids, comma-separated>` prints `null`, the `--max` limit is reached, or the user asks for a pause.
+11. Whether or not the scheduler succeeded, run `SCHEDULE check`. If `valid` is false, the run goes one item at a time. Keep the `problems` for your final message.
 
-1. Run `QUEUE next --skip <handled ids>`. It prints the item as JSON. An item that is already in progress comes first, so a stopped run resumes it.
-2. If the item status is `queued`, run `QUEUE start <line>`. Use the `id` that it returns.
-3. Add the id to your list of handled ids.
-4. If the item status was `queued` and `<folder>` already exists, the user retried a blocked item. Run `STATE retry <folder>`.
-5. Write the current item text to `<folder>/00-request.md`. If the file exists, replace it. The content is `# <title>`, a blank line, then the details.
-6. Create the worktree, as the next section says.
-7. Run the stage loop below until it ends the item.
-8. When the item ends (finished, blocked, or stopped), run `STATE pause --clear`. If it prints `"was_requested": true`, the user ran `/relay:pause`. Process no more items, and go to Step 3.
+## Step 2: The action loop
 
-### Create the worktree
+Repeat these steps until the status is `done`.
 
-Run `WORKTREE create <id> --run-id <run id> --run-branch <branch>`. It also returns the worktree that an earlier run left.
+1. Run `SCHEDULE next`. If the user gave `--stop-after`, add `--stop-after <stage>`. It prints a JSON object. Read `status`:
+   - `actions`: do each action in `actions`, in order. Then run `SCHEDULE next` again.
+   - `waiting`: agents work, and nothing else can start. End your turn with one short line.
+   - `stuck`: go to "Stop the run".
+   - `done`: go to Step 3.
+2. If a message tells you that an agent ended, go to "An agent ended".
 
-- `"outcome": "ready"`: keep `path` (the work folder) and `base` for the agent prompts.
-- `"outcome": "lost"`: go to "Block the item". The reason is that the code of the item is built but its worktree is gone. A retry builds the code again.
-- An error: go to "Stop the run".
+Keep the `begun`, `landed`, `busy`, and `held` lists of the last `SCHEDULE next` result. You need them later.
 
-### Stage loop
+### Actions
 
-Run `STATE next <folder>`. If the user gave `--stop-after <stage>`, add it. The command prints `{"stage": ..., "reason": ...}`. Act on `stage`:
-
-| Stage | What you do |
+| Action | What you do |
 |---|---|
-| `brief` | Start `relay:brief-writer`. On success run `STATE done <folder> brief`. |
-| `plan` | Start `relay:plan-writer`. On success run `STATE done <folder> plan`. |
-| `impl` | Start `relay:implementer`. On success run `STATE done <folder> impl`. |
-| `review` | Start `relay:reviewer`. Its last line is `STATUS: pass` or `STATUS: fail - ...`. Run `STATE review <folder> pass` or `STATE review <folder> fail`. |
-| `fix` | Start `relay:implementer` with one more prompt line, `Fix round: <n>`. On success run `STATE fix <folder>`. |
-| `quality` | Start `relay:quality-reviewer`. Its last line is `STATUS: pass`, `STATUS: fail - ...`, or `STATUS: regressed - ...`. Run `STATE quality <folder> pass`, `fail`, or `regressed`. |
-| `refactor` | Start `relay:implementer` with one more prompt line, `Refactor round: <n>`. On success run `STATE refactor <folder>`. |
-| `test_guide` | Start `relay:test-guide-writer`. On success run `STATE done <folder> test_guide`. |
-| `retro` | Start `relay:retro-writer`. On success run `STATE done <folder> retro`. |
-| `finish` | Go to "Integrate the item". |
-| `blocked` | Go to "Block the item". Use `reason` as the reason. |
+| `begin` | Go to "Begin the item". |
+| `stage` | Go to "Start a stage". |
+| `replan` | Run `STATE replan <folder>`. The next `SCHEDULE next` gives the plan stage. |
+| `integrate` | Go to "Integrate the item". |
+| `block` | Go to "Block the item". Use `reason` as the reason. |
 | `stop` | Go to "Stop the item". |
+
+### Begin the item
+
+1. Run `QUEUE start <line>`. It prints the item as JSON, with its `id` and `details`. For an item that is already in progress, it changes nothing.
+2. Run `SCHEDULE begin <id>`.
+3. If the `status` of the action was `queued` and `<folder>` already exists, the user retried a blocked item. Run `STATE retry <folder>`.
+4. Write the item text to `<folder>/00-request.md`. If the file exists, replace it. The content is `# <title>`, a blank line, then the details.
+5. Run `WORKTREE create <id> --run-id <run id> --run-branch <branch>`. If the outcome is `lost`, go to "Block the item". The reason is that the code of the item is built but its worktree is gone. A retry builds the code again. If it exits with an error, go to "Stop the run".
+
+### Start a stage
+
+1. Run `WORKTREE create <id> --run-id <run id> --run-branch <branch>`. It moves a worktree that holds no work of its own to the tip of the run branch. Keep `path` (the work folder) and `base`. If the outcome is `lost`, go to "Block the item". If it exits with an error, go to "Stop the run".
+2. Start the agent from the table below, in the background. Use the description `<id> <stage>`.
+3. Run `SCHEDULE busy <id> <stage> --agent <agent id>`. The agent id is the `agentId` that the Agent tool returned. If the Agent tool did not start the agent, go to "Block the item".
+
+| Stage | Agent |
+|---|---|
+| `brief` | `relay:brief-writer` |
+| `plan` | `relay:plan-writer` |
+| `impl` | `relay:implementer` |
+| `review` | `relay:reviewer` |
+| `fix` | `relay:implementer`, with one more prompt line, `Fix round: <n>` |
+| `quality` | `relay:quality-reviewer` |
+| `refactor` | `relay:implementer`, with one more prompt line, `Refactor round: <n>` |
+| `test_guide` | `relay:test-guide-writer` |
+| `retro` | `relay:retro-writer` |
 
 The prompt for every stage agent is `Item folder: <absolute path of the item folder>`, then these two lines, and nothing else:
 
@@ -124,65 +147,93 @@ Base commit: <base>
 
 The exceptions are the fix and refactor round lines above. `<n>` is the number of rounds so far plus one: `fix_rounds` for a fix round, `refactor_rounds` for a refactor round. Read it from `STATE show <folder>`.
 
-After an agent returns, run `WORKTREE check --run-branch <branch>`. It finds a change that missed the work folder. If it exits with an error, go to "Stop the run". Then read the last line of the reply.
+### An agent ended
 
-- A line that matches the table (`STATUS: done`, `STATUS: pass`, `STATUS: fail - ...`, or `STATUS: regressed - ...`) is a success. Run the `STATE` command from the table.
-- A line `STATUS: blocked - ...`, a missing status line, or an agent error means the stage failed. Go to "Block the item". Do not run a `STATE` command for it.
+A message tells you that a background agent ended. It names the agent. The name is the `agentId` that you got when you started it. The report of the agent comes as a message from that agent.
 
-If a `STATE` command exits with an error, go to "Block the item" with the error text as the reason.
+1. Run `SCHEDULE finished --agent <agent id>`. It prints the `id` and the `stage` of the agent. If it exits with an error, the agent does not belong to this run. Ignore the message.
+2. Run `WORKTREE check --run-branch <branch>`. It finds a change that missed the work folder. If it exits with an error, go to "Stop the run".
+3. If the stage is `integrate`, go to step 3 of "Integrate the item".
+4. Read the last line of the report.
+   - A line that matches the table below is a success. Run the `STATE` command from the table.
+   - A line `STATUS: blocked - ...`, a missing status line, or an agent error means the stage failed. Go to "Block the item". Do not run a `STATE` command for it.
+5. If a `STATE` command exits with an error, go to "Block the item" with the error text as the reason.
+6. Run `SCHEDULE next`, and go on with the loop.
+
+| Stage | Last line of the report | Command |
+|---|---|---|
+| `brief`, `plan`, `impl`, `test_guide`, `retro` | `STATUS: done` | `STATE done <folder> <stage>` |
+| `review` | `STATUS: pass` or `STATUS: fail - ...` | `STATE review <folder> pass` or `fail` |
+| `fix` | `STATUS: done` | `STATE fix <folder>` |
+| `quality` | `STATUS: pass`, `STATUS: fail - ...`, or `STATUS: regressed - ...` | `STATE quality <folder> pass`, `fail`, or `regressed` |
+| `refactor` | `STATUS: done` | `STATE refactor <folder>` |
 
 ### Integrate the item
 
-1. Run `WORKTREE prepare <id> --run-branch <branch>`. If it exits with an error, go to "Stop the run". Otherwise act on `outcome`:
-   - `ready`: continue with step 2.
+The item is finished. It reaches the run branch now, and no other item reaches it at the same time.
+
+1. Run `SCHEDULE busy <id> integrate`.
+2. Run `WORKTREE prepare <id> --run-branch <branch>`. If it exits with an error, go to "Stop the run". Otherwise act on `outcome`:
+   - `ready` with `needs_check` false: go to step 4.
+   - `ready` with `needs_check` true: the run branch has code that the reviews did not see. Start `relay:integration-checker` in the background. The prompt is `Item folder: <absolute path>`, `Work folder: <path>`, `Base commit: <base>`, and one line `Earlier item folder: <absolute path>` for each id in `landed`. Then run `SCHEDULE agent <id> <agent id>`, and wait. The report of the agent continues at step 3.
    - `conflict`: go to "Run the item again" with the failure `conflict`.
    - `refused`: go to "Block the item". The reason is that the item changed Relay records, and `files` names them.
-2. If `needs_check` is true, the run branch has code that the reviews did not see. Start `relay:integration-checker` with the prompt `Item folder: <absolute path>`, `Work folder: <path>`, `Base commit: <base>`, and one line `Earlier item folder: <absolute path>` for each id whose code reached the run branch. Then run `WORKTREE check --run-branch <branch>`, and read the last line.
-   - `STATUS: pass`: continue with step 3.
+3. Read the last line of the report of the integration checker.
+   - `STATUS: pass`: continue with step 4.
    - `STATUS: fail - ...`: go to "Run the item again" with the failure `check-failed`.
    - Anything else: go to "Block the item".
-3. Run `WORKTREE land <id> --run-branch <branch>`. It marks the item done and commits it. If it exits with an error, go to "Stop the run".
-4. If `commit` is not `null`, run `STATE commit <folder> <commit>`. Add the id to the list of ids whose code reached the run branch.
-5. Run `WORKTREE remove <id>`. If it fails, keep its error for the final message and continue.
+4. Run `WORKTREE land <id> --run-branch <branch>`. It marks the item done and commits it. If it exits with an error, go to "Stop the run".
+5. If `commit` is not `null`, run `STATE commit <folder> <commit>`.
+6. Run `SCHEDULE landed <id>`, then `SCHEDULE idle <id>`.
+7. Run `WORKTREE remove <id>`. If it fails, keep its error for the final message and continue.
 
 ### Run the item again
 
 The item did not fit the run branch.
 
-1. Run `STATE integration <folder> <failure>`.
-2. Run `STATE next <folder>`. If the stage is `blocked`, go to "Block the item" with its reason.
-3. Run `WORKTREE save <id> --wip`, then `WORKTREE remove <id>`. If one of them fails, go to "Block the item" with the error as the reason.
-4. Create the worktree again, then continue the stage loop. The new worktree starts from the tip of the run branch.
+1. Run `SCHEDULE idle <id>`.
+2. Run `STATE integration <folder> <failure>`.
+3. Run `STATE next <folder>`. If the stage is `blocked`, go to "Block the item" with its reason.
+4. Run `WORKTREE save <id> --wip`, then `WORKTREE remove <id>`. If one of them fails, go to "Block the item" with the error as the reason.
+5. The next `SCHEDULE next` gives the plan stage. Its worktree starts from the tip of the run branch.
 
 ### Block the item
 
-1. If the stage agent did not write `<folder>/blocked.md`, write it. Give the reason as a question for the user. If the reason is a failed review, add the failed criteria and `must-fix` findings from the last round of `04-review.md`. If the reason is a failed quality review, add the `must-fix` findings and the proof command result from the last round of `05-quality.md`.
-2. Run `QUEUE finish <id> --status blocked`.
-3. If the item has a worktree, run `WORKTREE save <id> --wip`. If it prints a `commit` that is not `null`, run `STATE commit <folder> <commit>`. Then run `WORKTREE remove <id>`. If `save` or `remove` fails, keep the worktree, add its path and the error to `blocked.md`, and continue.
-4. Run `git add QUEUE.md .relay`, then `git commit` with the message `Record a blocked queue item`.
+1. Run `SCHEDULE idle <id>`.
+2. If the stage agent did not write `<folder>/blocked.md`, write it. Give the reason as a question for the user. If the reason is a failed review, add the failed criteria and `must-fix` findings from the last round of `04-review.md`. If the reason is a failed quality review, add the `must-fix` findings and the proof command result from the last round of `05-quality.md`.
+3. Run `QUEUE finish <id> --status blocked`.
+4. If the item has a worktree, run `WORKTREE save <id> --wip`. If it prints a `commit` that is not `null`, run `STATE commit <folder> <commit>`. Then run `WORKTREE remove <id>`. If `save` or `remove` fails, keep the worktree, add its path and the error to `blocked.md`, and continue.
+5. Run `git add QUEUE.md .relay/items/<id>`, then `git commit` with the message `Record a blocked queue item`. Add only these paths, because other items are still at work.
 
 ### Stop the item
 
 The user asked for `--stop-after`. The item stays in progress, and its worktree stays.
 
 1. If the stop stage is `impl`, run `WORKTREE save <id> --wip`. If it prints a `commit` that is not `null`, run `STATE commit <folder> <commit>`. If it fails, keep its error for the final message.
-2. Run `git add QUEUE.md .relay`, then `git commit` with the message `Record a stopped queue item`. If there is nothing to commit, continue.
+2. Run `SCHEDULE stopped <id>`.
+3. Run `git add QUEUE.md .relay/items/<id>`, then `git commit` with the message `Record a stopped queue item`. If there is nothing to commit, continue.
 
 ### Stop the run
 
-The repository is not in a state that Relay can change safely. Change nothing more: no commit, no report, no `After run` step. The item stays in progress, and its worktree stays. Run `STATE unlock --owner ${CLAUDE_SESSION_ID}`. Give the user the error, the item id, and the current branch. Say that `/relay:run` continues the item after the problem is fixed.
+The repository is not in a state that Relay can change safely. Change nothing more: no commit, no report, no `After run` step.
+
+1. For each entry in `busy` of the last `SCHEDULE next` result, stop its agent with the `TaskStop` tool.
+2. Run `STATE unlock --owner ${CLAUDE_SESSION_ID}`.
+3. Give the user the error, the ids of the items that were at work, and the current branch. Say that their worktrees stay, and that `/relay:run` continues the items after the problem is fixed.
 
 ## Step 3: Report
 
-If you handled at least one item:
+If `begun` is not empty:
 
-1. Run `STATE report --run-id <run id> --branch <branch> --items <handled ids, comma-separated> --out .relay/runs/<run id>/RUN-REPORT.md`. If the run stopped for a pause request, add `--paused`.
-2. Run `git add .relay QUEUE.md`, then `git commit` with the message `Add run report`.
-3. Run `relay-script proposals import`. It adds the proposals of this repository to the list that all repositories share. If it fails, show its error in your final message and continue. The report stays as it is.
-4. If `RUN-REPORT.md` has a `Quality debt` or `Process proposals` section, read it. Read it now, because the next step can switch to a branch that does not have the report.
-5. If the instructions have `After run` and the user did not give `--stop-after`, run that step. A paused run and a run with blocked items run it too. With `--stop-after`, items are not complete.
-6. Run `STATE unlock --owner ${CLAUDE_SESSION_ID}`.
-7. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. Name the items with quality debt, give the number of prompt proposals, and say that `/relay:proposals` shows the open ones. If the run paused, say so, and say that `/relay:run` continues with the next item. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed. Give each worktree error that you kept.
-8. If the instructions have `After run`, also say what happened to that step: done, failed with its reason, or skipped because of `--stop-after`. A failed step does not change the item commits. If the step ran, give the current branch from `git branch --show-current`.
+1. Run `STATE pause --clear`. If it prints `"was_requested": true`, the user ran `/relay:pause`, and no new item began after that.
+2. Run `STATE report --run-id <run id> --branch <branch> --items <begun ids, comma-separated> --out .relay/runs/<run id>/RUN-REPORT.md`. If the run stopped for a pause request, add `--paused`.
+3. Run `git add .relay QUEUE.md`, then `git commit` with the message `Add run report`.
+4. Run `relay-script proposals import`. It adds the proposals of this repository to the list that all repositories share. If it fails, show its error in your final message and continue. The report stays as it is.
+5. If `RUN-REPORT.md` has a `Quality debt` or `Process proposals` section, read it. Read it now, because the next step can switch to a branch that does not have the report.
+6. If the instructions have `After run` and the user did not give `--stop-after`, run that step. A paused run and a run with blocked items run it too. With `--stop-after`, items are not complete.
+7. Run `STATE unlock --owner ${CLAUDE_SESSION_ID}`.
+8. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. Name the items with quality debt, give the number of prompt proposals, and say that `/relay:proposals` shows the open ones. If the run paused, say so, and say that `/relay:run` continues with the next item. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed. Give each worktree error that you kept.
+9. If `held` is not empty, name each held item with its reason. Say that they stay queued. If the run went one item at a time because the schedule was not usable, say why.
+10. If the instructions have `After run`, also say what happened to that step: done, failed with its reason, or skipped because of `--stop-after`. A failed step does not change the item commits. If the step ran, give the current branch from `git branch --show-current`.
 
-If you handled no items, run `STATE unlock --owner ${CLAUDE_SESSION_ID}`, say that the queue has nothing to run, and do not run the `After run` step.
+If `begun` is empty, run `STATE unlock --owner ${CLAUDE_SESSION_ID}`, say that the queue has nothing to run, and do not run the `After run` step.

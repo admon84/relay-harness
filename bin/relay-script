@@ -2,9 +2,9 @@
 # Runs a Relay script with Python 3. Claude Code puts bin/ on the PATH of the Bash tool,
 # so the skills call this by name and their permissions cover the Relay scripts only.
 case "$1" in
-  queue | state | proposals | instructions | worktree) script="$(dirname "$0")/../scripts/relay_$1.py" ;;
+  queue | state | proposals | instructions | worktree | schedule) script="$(dirname "$0")/../scripts/relay_$1.py" ;;
   *)
-    echo "usage: relay-script queue|state|proposals|instructions|worktree <arguments>" >&2
+    echo "usage: relay-script queue|state|proposals|instructions|worktree|schedule <arguments>" >&2
     exit 2
     ;;
 esac
