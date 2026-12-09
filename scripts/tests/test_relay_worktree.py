@@ -331,6 +331,30 @@ class BranchTests(RepositoryTest):
         self.assertEqual(result, {"branch": RUN_BRANCH, "run_id": RUN_ID, "target": False, "created": False})
         self.assertEqual(self.current(), RUN_BRANCH)
 
+    def make_run_folder(self, run_id):
+        (self.root / ".relay" / "runs" / run_id).mkdir(parents=True)
+
+    def test_a_later_run_on_a_run_branch_gets_its_own_id(self):
+        for expected in (RUN_ID, f"{RUN_ID}-2", f"{RUN_ID}-3"):
+            result = wt.start_branch(self.root, None, TODAY)
+            self.assertEqual((result["branch"], result["run_id"]), (RUN_BRANCH, expected))
+            self.make_run_folder(expected)
+
+    def test_a_new_run_branch_does_not_take_the_id_of_an_earlier_run(self):
+        # The earlier run branch was merged and deleted, so only its run folder is left.
+        self.git("switch", "-q", "main")
+        self.make_run_folder("2026-12-09-1")
+
+        result = wt.start_branch(self.root, None, TODAY)
+
+        self.assertEqual((result["branch"], result["run_id"]), ("relay/run-2026-12-09-1", "2026-12-09-1-2"))
+
+    def test_a_run_on_a_target_branch_does_not_take_the_id_of_an_earlier_run(self):
+        self.make_target()
+        self.make_run_folder("2026-12-09-2")
+
+        self.assertEqual(wt.start_branch(self.root, "admon/dev", TODAY)["run_id"], "2026-12-09-2-2")
+
     def test_on_another_branch_without_a_target_it_makes_a_run_branch_and_counts_the_old_ones(self):
         self.git("switch", "-q", "main")
         first = wt.start_branch(self.root, None, TODAY)
