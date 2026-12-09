@@ -944,5 +944,159 @@ class ScopeByProfileTests(unittest.TestCase):
         self.assertEqual(self.scope_of("x", "relay: profile=quick", scope=["a.py"]), ("a.py",))
 
 
+def member(name, completed=(), mark="~", landed=False, waiting=True, group="ui", scope=("x.py",)):
+    state = rs.ItemState(
+        completed=completed,
+        review=rs.LoopState(("pass",)) if completed else rs.LoopState(),
+        quality=rs.LoopState(("pass",)) if completed else rs.LoopState(),
+        options=ro.Options((("group", group),)),
+        landed=landed,
+    )
+    return sc.RunItem(name, line=1, title=name, mark=mark, state=state, scope=scope, group_open=waiting)
+
+
+class GroupScheduleTests(unittest.TestCase):
+    BUILT = ("brief", "plan", "impl")
+
+    def test_a_built_member_is_integrated_while_the_others_still_run(self):
+        items = [member("a", self.BUILT), member("b", PLANNED)]
+
+        result = plan(items, make_run("ab", begun="ab"))
+
+        self.assertEqual(kinds(result)[0], ("integrate", "a"))
+
+    def test_an_integrated_member_waits_and_holds_nothing_back(self):
+        items = [member("a", self.BUILT, landed=True), member("b", PLANNED)]
+
+        result = plan(items, make_run("ab", begun="ab"))
+
+        self.assertEqual(kinds(result), [("stage", "b")])
+        self.assertEqual(result.actions[0]["stage"], "impl")
+        self.assertIn("group ui", result.waiting[0]["reason"])
+
+    def test_a_waiting_member_takes_no_place_under_the_limit(self):
+        items = [member("a", self.BUILT, landed=True), member("b", mark=" ")]
+
+        result = plan(items, make_run("ab", begun="a", limit=1))
+
+        self.assertEqual(kinds(result), [("begin", "b")])
+
+    def test_a_run_that_ends_before_the_group_is_complete_is_done_and_not_stuck(self):
+        items = [member("a", self.BUILT, landed=True)]
+
+        self.assertEqual(plan(items, make_run("a", begun="a")).status, "done")
+
+    def test_an_item_that_needs_an_integrated_member_can_begin(self):
+        items = [member("a", self.BUILT, landed=True), member("b", mark=" ")]
+        rules = {"b": sc.Rule(after=("a",))}
+
+        result = plan(items, make_run("ab", begun="a"), rules)
+
+        self.assertEqual(kinds(result), [("begin", "b")])
+
+    def test_a_member_blocked_in_a_late_stage_holds_no_item_that_needs_it(self):
+        items = [member("a", self.BUILT, mark="!", landed=True), member("b", mark=" ")]
+        rules = {"b": sc.Rule(after=("a",))}
+
+        self.assertEqual(plan(items, make_run("ab", begun="a"), rules).held, [])
+
+    def test_the_late_stages_of_a_complete_group_keep_to_the_limit(self):
+        items = [member(name, self.BUILT, landed=True, waiting=False) for name in "abc"]
+
+        result = plan(items, make_run("abc", begun="abc", limit=2))
+
+        self.assertEqual(kinds(result), [("stage", "a"), ("stage", "b")])
+
+    def test_retros_run_in_queue_order_and_read_the_earlier_members(self):
+        guided = self.BUILT + ("test_guide",)
+        first = member("a", self.BUILT, landed=True, waiting=False)
+        second = member("b", guided, landed=True, waiting=False)
+
+        result = plan([first, second], make_run("ab", begun="ab"))
+
+        self.assertEqual(kinds(result), [("stage", "a")])
+        self.assertIn("waits for a", result.waiting[0]["reason"])
+
+        done = member("a", guided + ("retro",), mark="x", landed=True, waiting=False)
+        result = plan([done, second], make_run("ab", begun="ab"))
+        self.assertEqual(result.actions, [{"action": "stage", "id": "b", "stage": "retro", "group": ["a"]}])
+
+    def test_a_member_closes_after_its_late_stages(self):
+        items = [member("a", self.BUILT + ("test_guide", "retro"), landed=True, waiting=False)]
+
+        self.assertEqual(kinds(plan(items, make_run("a", begun="a"))), [("close", "a")])
+
+    def test_a_close_waits_while_an_integration_runs(self):
+        items = [
+            member("a", self.BUILT + ("test_guide", "retro"), landed=True, waiting=False),
+            member("b", self.BUILT, group="other"),
+        ]
+        run = make_run("ab", begun="ab", busy={"b": sc.Busy("integrate")})
+
+        self.assertEqual(plan(items, run).actions, [])
+
+
+class OpenGroupTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.land("a")
+
+    def land(self, name):
+        rs.write_state(self.root / rs.ITEMS_DIR / name, rs.ItemState(options=ro.Options((("group", "ui"),)), landed=True))
+
+    def parked(self, second_mark):
+        lines = [
+            "- [~] A  <!-- id: a -->",
+            "      relay: group=ui",
+            f"- [{second_mark}] B",
+            "      relay: group=ui",
+        ]
+        (self.root / "QUEUE.md").write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+        return sc.read_items(self.root, make_run(["a"]))[0].parked
+
+    def test_a_queued_member_outside_the_run_keeps_the_group_open(self):
+        self.assertTrue(self.parked(" "))
+
+    def test_a_blocked_member_does_not_hold_the_group(self):
+        self.assertFalse(self.parked("!"))
+
+
+class GroupResumeTests(unittest.TestCase):
+    def paused_member(self):
+        state = rs.ItemState(
+            completed=("brief", "plan", "impl"),
+            review=rs.LoopState(("pass",)),
+            quality=rs.LoopState(("pass",)),
+            options=ro.Options((("group", "ui"), ("pause", "after"))),
+            landed=True,
+        )
+        return sc.RunItem("a", line=1, title="A", mark="~", state=state, scope=None, group_open=True)
+
+    def test_the_run_that_integrated_a_pause_item_starts_nothing_after_it(self):
+        run = make_run("ab", begun="a", landed=("a",))
+
+        result = plan([self.paused_member(), entry("b", mark=" ")], run)
+
+        self.assertEqual((result.status, result.paused_by), ("done", "a"))
+
+    def test_the_next_run_does_not_pause_again(self):
+        items = [self.paused_member(), entry("b", mark=" ")]
+
+        result = plan(items, make_run("ab", limit=1))
+
+        self.assertEqual(kinds(result), [("begin", "a"), ("begin", "b")])
+        self.assertIsNone(result.paused_by)
+
+    def test_a_landed_item_begins_although_an_item_that_it_needs_is_blocked(self):
+        items = [entry("x", mark="!"), self.paused_member()]
+        rules = {"a": sc.Rule(after=("x",), exclusive=True)}
+
+        result = plan(items, make_run("xa", begun="x"), rules)
+
+        self.assertEqual((kinds(result), result.held), ([("begin", "a")], []))
+
+
 if __name__ == "__main__":
     unittest.main()

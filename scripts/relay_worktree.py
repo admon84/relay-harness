@@ -33,6 +33,7 @@ LESSONS_FILE = Path(".relay") / "lessons.md"
 RECORD_FILE = "relay-worktree.json"
 PROTECTED_BRANCHES = ("main", "master")
 RUN_BRANCH_PREFIX = "relay/run-"
+CLOSE_MESSAGE = "Record a finished queue item"
 # Only the orchestrator writes these, in the main checkout.
 RECORD_PATHS = (rq.DEFAULT_QUEUE_FILE, ".relay")
 OUTSIDE_RECORDS = (".", *(f":(exclude){path}" for path in RECORD_PATHS))
@@ -200,12 +201,12 @@ def _run_setup(root: Path, path: Path) -> None:
         raise _failure(f"setup_command in {path}", result)
 
 
-def _add_worktree(root: Path, path: Path, item_id: str, run_id: str, tip: str) -> None:
+def _add_worktree(root: Path, path: Path, item_id: str, run_id: str, tip: str, base: str | None = None) -> None:
     if path.exists():
         raise WorktreeError(f"{path} exists and is not a worktree")
     _exclude_worktrees(root)
     _git(root, "worktree", "add", "-b", _free_branch(root, run_id, item_id), str(path), tip)
-    _write_record(path, Record(base=tip))
+    _write_record(path, Record(base=base or tip))
 
 
 def _follow_tip(path: Path, record: Record, tip: str) -> Record:
@@ -254,9 +255,14 @@ def create(root: Path, item_id: str, run_id: str, run_branch: str) -> dict:
         if "reason" in review:
             return {"outcome": "no-target", **review}
     if path not in _registered_worktrees(root):
-        if "impl" in rs.read_state(root / rs.ITEMS_DIR / item_id).completed:
+        state = rs.read_state(root / rs.ITEMS_DIR / item_id)
+        if state.landed and state.commit:
+            # The late stages of a grouped item need its changes only, and the item commit holds them.
+            _add_worktree(root, path, item_id, run_id, state.commit, _commit_id(root, f"{state.commit}^"))
+        elif "impl" in state.completed:
             return {"outcome": "lost"}
-        _add_worktree(root, path, item_id, run_id, tip)
+        else:
+            _add_worktree(root, path, item_id, run_id, tip)
     elif not path.is_dir():
         raise WorktreeError(f"git lists a worktree at {path}, but the folder is gone. Run `git worktree prune`")
     branch = _item_branch(path, item_id)
@@ -287,6 +293,8 @@ def _commit_message(root: Path, item_id: str, wip: bool = False) -> str:
 
 def save(root: Path, item_id: str, wip: bool = False) -> dict:
     """Commit the code of an item on its own branch, for an item that stops or blocks."""
+    if rs.read_state(root / rs.ITEMS_DIR / item_id).landed:
+        return {"commit": None}  # the code is on the run branch already
     path = _require_worktree(root, item_id)
     _item_branch(path, item_id)
     return {"commit": _commit_all(root, path, item_id, wip)}
@@ -450,7 +458,11 @@ def _record_quick_scope(root: Path, item_id: str, files: list[str]) -> None:
 
 
 def land(root: Path, item_id: str, run_branch: str) -> dict:
-    """Mark a prepared item done and squash it into one commit on the run branch, with its records."""
+    """Squash a prepared item into one commit on the run branch, with its records.
+
+    The item is marked done in that commit. A grouped item is marked `landed` in its
+    state instead, and stays open until `close`, because its late stages are to come.
+    """
     _require_clean_checkout(root, run_branch)
     path = _require_worktree(root, item_id)
     branch = _item_branch(path, item_id)
@@ -466,8 +478,14 @@ def land(root: Path, item_id: str, run_branch: str) -> dict:
     message = _commit_message(root, item_id)
     code = _git_paths(root, "diff", "-z", "--name-only", "--no-renames", tip, branch)
     _record_quick_scope(root, item_id, code)
+    folder = root / rs.ITEMS_DIR / item_id
+    state = rs.read_state(folder)
+    grouped = state.settings.group is not None
     queue = root / rq.DEFAULT_QUEUE_FILE
-    rq.update_queue(queue, lambda text: rq.finish_item(text, item_id, "done"))
+    if grouped:
+        rs.write_state(folder, replace(state, landed=True))
+    else:
+        rq.update_queue(queue, lambda text: rq.finish_item(text, item_id, "done"))
     records = _record_files(root, item_id)
     try:
         # --ff overrides a `merge.ff=false` setting, which git refuses to combine with --squash.
@@ -475,11 +493,35 @@ def land(root: Path, item_id: str, run_branch: str) -> dict:
         if records:
             _git(root, "add", "--", *records)
         if not _has_staged_changes(root):
-            return {"commit": None}
+            return {"commit": None, "open": grouped}
         _git(root, "commit", "-F", "-", stdin=message)
     except WorktreeError:
         # For example, a commit hook refused the commit.
         _undo_squash(root, code, records)
+        if grouped:
+            rs.write_state(folder, state)
+        else:
+            rq.update_queue(queue, lambda text: rq.reopen_item(text, item_id))
+        raise
+    return {"commit": _git_line(root, "rev-parse", "--short", "HEAD"), "open": grouped}
+
+
+def close(root: Path, item_id: str, run_branch: str) -> dict:
+    """Mark a grouped item done after its late stages, and commit its records."""
+    _require_clean_checkout(root, run_branch)
+    if not rs.read_state(root / rs.ITEMS_DIR / item_id).landed:
+        raise WorktreeError(f"item {item_id} is not on the run branch yet, so it cannot close")
+    queue = root / rq.DEFAULT_QUEUE_FILE
+    rq.update_queue(queue, lambda text: rq.finish_item(text, item_id, "done"))
+    records = _record_files(root, item_id)
+    try:
+        if records:
+            _git(root, "add", "--", *records)
+        if not _has_staged_changes(root):
+            return {"commit": None}
+        _git(root, "commit", "-q", "-m", CLOSE_MESSAGE)
+    except WorktreeError:
+        _undo_squash(root, [], records)
         rq.update_queue(queue, lambda text: rq.reopen_item(text, item_id))
         raise
     return {"commit": _git_line(root, "rev-parse", "--short", "HEAD")}
@@ -528,6 +570,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add("prepare", "commit the item and move it onto the run branch tip", run_branch=True)
     add("land", "squash a prepared item into the run branch", run_branch=True)
+    add("close", "mark a grouped item done and commit its records", run_branch=True)
     add("remove", "remove the worktree and keep the branch")
     commands.add_parser("check", help="fail if the main checkout has changes").add_argument(
         "--run-branch", required=True
@@ -552,6 +595,8 @@ def run(args: argparse.Namespace) -> dict:
         return prepare(root, args.id, args.run_branch)
     if args.command == "land":
         return land(root, args.id, args.run_branch)
+    if args.command == "close":
+        return close(root, args.id, args.run_branch)
     return remove(root, args.id)
 
 

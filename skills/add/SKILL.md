@@ -1,7 +1,7 @@
 ---
 name: add
 description: Add a work item to the Relay queue (QUEUE.md) in the current repository.
-argument-hint: "[--quick] [--pause] [--review BRANCH] <description of the work>"
+argument-hint: "[--quick] [--pause] [--group NAME] [--review BRANCH] <description of the work>"
 allowed-tools: Bash(relay-script *)
 ---
 
@@ -19,6 +19,7 @@ $ARGUMENTS
    |---|---|
    | `--quick` | `relay: profile=quick` |
    | `--pause` | `relay: pause=after` |
+   | `--group <name>` | `relay: group=<name>` |
    | `--review <branch>` | `relay: profile=review` and `relay: target=<branch>` |
 
    If the text already has `relay:` lines, keep them. Do not add an option that the user did not ask for.

@@ -19,6 +19,8 @@ PROFILES = {
     "quick": ("impl", "test_guide"),
     "review": ("branch_review",),
 }
+# A grouped item runs these after the last item of its group is on the run branch.
+LATE_STAGES = ("test_guide", "retro")
 PAUSE_AFTER = "after"
 
 _OPTION_LINE = re.compile(r"\s*relay:(?P<option>.*)", re.IGNORECASE)

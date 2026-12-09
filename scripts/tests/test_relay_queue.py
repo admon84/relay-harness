@@ -549,5 +549,42 @@ class OptionCommandTests(unittest.TestCase):
         self.assertIn("profile is one of", err)
 
 
+def grouped(*items):
+    """A queue from (mark, title, group) triples."""
+    return "".join(
+        f"- [{mark}] {title}\n" + (f"      relay: group={group}\n" if group else "") for mark, title, group in items
+    )
+
+
+class GroupLayoutTests(unittest.TestCase):
+    def test_items_of_a_group_next_to_each_other_are_fine(self):
+        text = grouped((" ", "A", "ui"), (" ", "B", "ui"), (" ", "C", None))
+
+        self.assertEqual(rq.queue_problems(text), [])
+
+    def test_a_gap_in_a_group_is_a_problem(self):
+        problems = rq.queue_problems(grouped((" ", "A", "ui"), (" ", "B", None), (" ", "C", "ui")))
+
+        self.assertEqual(len(problems), 1)
+        self.assertIn("(C): the items of group `ui` must be next to each other", problems[0])
+
+    def test_a_done_or_blocked_item_between_them_is_no_gap(self):
+        for mark in ("x", "!"):
+            with self.subTest(mark=mark):
+                text = grouped(("~", "A", "ui"), (mark, "B", None), (" ", "C", "ui"))
+                self.assertEqual(rq.queue_problems(text), [])
+
+    def test_add_refuses_an_item_that_would_split_its_group(self):
+        text = grouped((" ", "A", "ui"), (" ", "B", None))
+
+        with self.assertRaisesRegex(rq.QueueError, "beside its group"):
+            rq.add_item(text, "C\nrelay: group=ui")
+
+    def test_add_joins_a_group_at_the_end_of_the_queue(self):
+        text = rq.add_item(grouped((" ", "A", None), (" ", "B", "ui")), "C\nrelay: group=ui")
+
+        self.assertEqual(rq.queue_problems(text), [])
+
+
 if __name__ == "__main__":
     unittest.main()

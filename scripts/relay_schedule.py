@@ -274,10 +274,16 @@ class RunItem:
     scope: tuple[str, ...] | None  # None while the plan is not written, or if its scope is not usable
     halt: bool = False  # the user asked to stop this item now
     problem: str | None = None  # why the options of an item that has not started are not usable
+    group_open: bool = False  # an item of its group is not on the run branch yet
 
     @property
     def options(self) -> ro.Options:
         return self.state.settings
+
+    @property
+    def parked(self) -> bool:
+        """Its code is on the run branch, and its late stages wait for the rest of the group."""
+        return self.state.landed and self.group_open
 
 
 @dataclass(frozen=True)
@@ -321,6 +327,8 @@ def plan_next(
         for item in items
         if item.id in run.begun and item.mark == "~" and item.id not in run.stopped
     ]
+    # The items whose code is not on the run branch yet. Only these hold back later items.
+    unlanded = [item for item in active if not item.state.landed]
     actions: list[dict] = []
     waiting: list[dict] = []
     integrating = any(busy.stage == INTEGRATE_STAGE for busy in run.busy.values())
@@ -339,8 +347,11 @@ def plan_next(
             continue
         if busy:
             continue
+        if item.parked:
+            wait(item, f"the items of group {item.options.group} are not all on the run branch")
+            continue
         step = step_of(item)
-        ahead = [other for other in active if order[other.id] < order[item.id]]
+        ahead = [other for other in unlanded if order[other.id] < order[item.id]]
         if step.stage in ("blocked", "stop"):
             if integrating:
                 wait(item, "an integration is in progress")
@@ -355,6 +366,13 @@ def plan_next(
                 wait(item, f"{ahead[0].id} comes first in the queue and is not integrated")
             else:
                 actions.append({"action": "integrate", "id": item.id})
+        elif step.stage == "close":
+            if integrating:
+                wait(item, "an integration is in progress")
+            else:
+                actions.append({"action": "close", "id": item.id})
+        elif item.state.landed and len(run.busy) + _stage_count(actions) >= limit:
+            wait(item, f"{limit} agents are at work already")  # a whole group is ready at once
         elif step.stage == "impl":
             if item.id in run.stale:
                 actions.append({"action": "replan", "id": item.id})
@@ -365,15 +383,17 @@ def plan_next(
         elif step.stage in SERIAL_STAGES:
             if step.stage in busy_stages or any(action.get("stage") == step.stage for action in actions):
                 wait(item, f"only one {step.stage} runs at a time")
+            elif first := _earlier_without_retro(item, active, order):
+                wait(item, f"the retros of a group run in queue order, so it waits for {first}")
             else:
-                actions.append(_stage_action(item, step.stage))
+                actions.append(_stage_action(item, step.stage, _earlier_members(item, items, order)))
         else:
             actions.append(_stage_action(item, step.stage))
 
     if any(action["action"] == "integrate" for action in actions):
         # An integration check runs in the background. A commit of the run branch in that time would
         # make the prepared item old, so the records of a blocked or stopped item wait for it.
-        for action in [each for each in actions if each["action"] in ("block", "stop")]:
+        for action in [each for each in actions if each["action"] in ("block", "stop", "close")]:
             actions.remove(action)
             waiting.append({"id": action["id"], "reason": "an integration is about to start"})
 
@@ -381,7 +401,10 @@ def plan_next(
     held_ids = {entry["id"] for entry in held}
     startable, barrier = _before_barrier(items, run)
     if begin_blocked is None:
-        actions += _begin_actions(startable, items, run, rules, active, held_ids, paused, limit)
+        staged = {action["id"] for action in actions}
+        # A parked item takes no place, because no agent works for it.
+        occupied = [item for item in active if not item.state.landed or item.id in run.busy or item.id in staged]
+        actions += _begin_actions(startable, items, run, rules, occupied, held_ids, paused, limit)
     left_out = any(item.id not in run.begun and item.mark in (" ", "~") for item in items[len(startable) :])
 
     facts = {
@@ -400,14 +423,47 @@ def plan_next(
         return Plan("actions", actions, **facts)
     if run.busy:
         return Plan("waiting", **facts)
-    return Plan("stuck" if active else "done", **facts)
+    return Plan("stuck" if any(not item.parked for item in active) else "done", **facts)
 
 
-def _stage_action(item: RunItem, stage: str) -> dict:
+def _stage_action(item: RunItem, stage: str, group: list[str] | None = None) -> dict:
     action = {"action": "stage", "id": item.id, "stage": stage}
     if item.options.profile != "full":
         action["profile"] = item.options.profile  # the prompt of the agent names it
+    if group:
+        action["group"] = group
     return action
+
+
+def _stage_count(actions: list[dict]) -> int:
+    return sum(1 for action in actions if action["action"] == "stage")
+
+
+def _earlier_members(item: RunItem, items: list[RunItem], order: dict[str, int]) -> list[str]:
+    """The ids of the items before this one in its group, whose retros its retro can read."""
+    if item.options.group is None:
+        return []
+    return [
+        other.id
+        for other in items
+        if order[other.id] < order[item.id] and other.options.group == item.options.group and other.state.landed
+    ]
+
+
+def _earlier_without_retro(item: RunItem, active: list[RunItem], order: dict[str, int]) -> str | None:
+    if item.options.group is None:
+        return None
+    return next(
+        (
+            other.id
+            for other in active
+            if order[other.id] < order[item.id]
+            and other.options.group == item.options.group
+            and "retro" in other.options.stages
+            and "retro" not in other.state.completed
+        ),
+        None,
+    )
 
 
 def _impl_wait_reason(item: RunItem, ahead: list[RunItem]) -> str | None:
@@ -432,10 +488,13 @@ def _held_items(
     """Items that stay queued, because an item that they need is blocked or stopped."""
     held: dict[str, str] = {}
     for item in items:
-        if item.id in run.begun or item.mark not in (" ", "~"):
+        # An item whose code is on the run branch needs nothing from other items any more.
+        if item.id in run.begun or item.mark not in (" ", "~") or item.state.landed:
             continue
         for needed in rules.get(item.id, Rule()).after:
             other = by_id.get(needed)
+            if other is not None and other.state.landed:
+                continue  # its code is on the run branch, whatever became of its late stages
             if other is None:
                 held[item.id] = f"it needs {needed}, which left the queue"
             elif other.id in held:
@@ -451,12 +510,14 @@ def _before_barrier(items: list[RunItem], run: RunState) -> tuple[list[RunItem],
     """The items that can start in this run, and the item that holds back the others.
 
     A `pause=after` item is the last one that starts. An item with a bad option does
-    not start, and neither do the items after it.
+    not start, and neither do the items after it. A grouped item that reached the run
+    branch in an earlier run paused that run already, so it does not pause this one.
     """
     for position, item in enumerate(items):
         if item.problem and item.id not in run.begun:
             return items[:position], item
-        if item.options.pauses:
+        paused_before = item.state.landed and item.id not in run.landed
+        if item.options.pauses and not paused_before:
             return items[: position + 1], item
     return items, None
 
@@ -474,14 +535,14 @@ def _begin_actions(
     """Start items in run order, up to the limit. A pause starts none."""
     if paused:
         return []
-    done_ids = {item.id for item in items if item.mark == "x"}
+    done_ids = {item.id for item in items if item.mark == "x" or item.state.landed}
     count = len(active)
     exclusive_running = any(rules.get(item.id, Rule()).exclusive for item in active)
     actions: list[dict] = []
     for item in startable:
         if item.id in run.begun or item.id in held_ids or item.mark not in (" ", "~"):
             continue
-        rule = rules.get(item.id, Rule())
+        rule = Rule() if item.state.landed else rules.get(item.id, Rule())
         if exclusive_running or count >= limit:
             break
         if rule.exclusive and count > 0:
@@ -490,7 +551,8 @@ def _begin_actions(
             continue
         status = "queued" if item.mark == " " else "in_progress"
         actions.append({"action": "begin", "id": item.id, "line": item.line, "status": status, "title": item.title})
-        count += 1
+        if not item.parked:
+            count += 1
         exclusive_running = rule.exclusive
     return actions
 
@@ -517,7 +579,11 @@ def _item_outcome(item: RunItem, run: RunState) -> str:
         return "done"
     if item.mark == "!":
         return "blocked"
-    return "stopped" if item.id in run.stopped else "active" if item.id in run.begun else "queued"
+    if item.id in run.stopped:
+        return "stopped"
+    if item.state.landed:
+        return "landed"
+    return "active" if item.id in run.begun else "queued"
 
 
 def build_outcome(
@@ -630,11 +696,29 @@ def _read_scope(folder: Path, mark: str, state: rs.ItemState) -> tuple[str, ...]
     return parse_scope(text) if text is not None else None
 
 
+def _open_groups(root: Path, entries: list[rq.Item]) -> set[str]:
+    """The groups with an item whose code is not on the run branch yet.
+
+    It looks at the whole queue, because a run can take only a part of a group. A
+    blocked item does not hold its group back.
+    """
+    groups = set()
+    for entry in entries:
+        if entry.mark not in rq.PENDING_MARKS:
+            continue
+        stored = rs.read_state(root / rs.ITEMS_DIR / entry.id) if entry.id else rs.ItemState()
+        state = rs.with_queue_options(stored, entry)
+        if state.settings.group and not state.landed:
+            groups.add(state.settings.group)
+    return groups
+
+
 def read_items(root: Path, run: RunState) -> list[RunItem]:
     """Join the queue, the item states, and the scopes of the plans that exist."""
     entries = rq.parse_items(rq.split_lines(rq.read_queue(root / rq.DEFAULT_QUEUE_FILE)))
     queue = {item.id: item for item in entries if item.id}
     halts = rs.halt_requests(root)
+    open_groups = _open_groups(root, entries)
     result = []
     for name in run.items:
         entry = queue.get(name)
@@ -645,7 +729,19 @@ def read_items(root: Path, run: RunState) -> list[RunItem]:
         problem = "; ".join(entry.parsed.problems) if stored.options is None and entry.parsed.problems else None
         state = rs.with_queue_options(stored, entry)
         scope = _read_scope(folder, entry.mark, state)
-        result.append(RunItem(name, entry.line, entry.title, entry.mark, state, scope, name in halts, problem))
+        result.append(
+            RunItem(
+                name,
+                entry.line,
+                entry.title,
+                entry.mark,
+                state,
+                scope,
+                name in halts,
+                problem,
+                state.settings.group in open_groups,
+            )
+        )
     return result
 
 

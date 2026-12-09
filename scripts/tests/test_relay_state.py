@@ -1136,5 +1136,62 @@ class ProfileReportTests(unittest.TestCase):
         self.assertNotIn("## Branch reviews", report)
 
 
+GROUPED = ro.Options((("group", "ui"),))
+BUILT = hs.ItemState(
+    completed=("brief", "plan", "impl"),
+    review=hs.LoopState(("pass",)),
+    quality=hs.LoopState(("pass",)),
+    options=GROUPED,
+)
+
+
+class GroupStateTests(unittest.TestCase):
+    def test_a_grouped_item_is_integrated_before_its_late_stages(self):
+        self.assertEqual(stage_of(BUILT), "finish")
+
+        landed = replace(BUILT, landed=True)
+        for expected in ("test_guide", "retro"):
+            self.assertEqual(stage_of(landed), expected)
+            landed = hs.mark_done(landed, expected)
+        self.assertEqual(stage_of(landed), "close")
+
+    def test_a_quick_grouped_item_has_one_late_stage(self):
+        state = hs.ItemState(completed=("impl",), options=ro.Options((("profile", "quick"), ("group", "ui"))))
+
+        self.assertEqual(stage_of(state), "finish")
+        self.assertEqual(stage_of(replace(state, landed=True)), "test_guide")
+
+    def test_stop_after_does_not_stop_the_late_stages_of_an_integrated_item(self):
+        self.assertEqual(stage_of(replace(BUILT, landed=True), "impl"), "test_guide")
+        self.assertEqual(stage_of(BUILT, "impl"), "stop")
+
+    def test_the_timeline_shows_the_late_stages_before_the_integration(self):
+        self.assertEqual(stages_of(BUILT), ["brief", "plan", "impl", "review", "quality", "test_guide", "retro"])
+
+    def test_a_retry_of_an_integrated_item_runs_only_its_late_stages(self):
+        done = replace(BUILT, landed=True, completed=BUILT.completed + ("test_guide",), commit="abc")
+
+        again = hs.reset_for_retry(done)
+
+        self.assertEqual((stage_of(again), again.commit, again.options), ("test_guide", "abc", GROUPED))
+
+    def test_landed_survives_the_state_file(self):
+        state = replace(BUILT, landed=True)
+
+        self.assertEqual(hs.ItemState.from_json(state.to_json()), state)
+
+    def test_the_report_lists_the_group_and_what_waits_for_it(self):
+        rows = [
+            hs.ReportRow("a", "A", "landed", commit="abc", group="ui", landed=True),
+            hs.ReportRow("b", "B", "stopped", group="ui"),
+        ]
+
+        report = hs.render_report("r1", "relay/run-r1", rows)
+
+        self.assertIn("- `ui`: a, b", report)
+        self.assertIn("## Waiting for their group", report)
+        self.assertNotIn("is on its `relay/item-` branch", report)
+
+
 if __name__ == "__main__":
     unittest.main()

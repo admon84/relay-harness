@@ -167,6 +167,7 @@ The brief and plan stages of other items still run next to a quick item.
 - After the late stages, the action `close` marks the item `[x]` and commits its records. A grouped item thus has a code commit and a record commit.
 - If the run ends before the group is complete, the report lists the item as `landed`. The next run continues it.
 - If `pause=after` is on the last item of a group, the late stages run before the pause.
+- A pause applies until the item reaches the run branch. A later run does not pause again for a landed item.
 - `group` on a `review` item is an error, because a review has no late stage.
 
 ### Status band
