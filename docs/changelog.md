@@ -2,9 +2,9 @@
 
 Record each change to a prompt, and why. Start each entry with the plugin version and the date.
 
-## 0.11.0 - 2026-12-08 (worktrees, not released)
+## 0.11.0 - 2026-12-09 (parallel runs, not released)
 
-One real run tested the worktrees. No real run tested the parallel run of step 4. The design is in `docs/parallel-run-design.md`.
+One real run tested the serial run in worktrees. No real run tested anything else in this entry. The designs are in `docs/parallel-run-design.md` and `docs/parallel-run-round-2-design.md`.
 
 - Items that touch different files now run at the same time, up to 3 by default. `max_parallel` in `.relay/config.json` and `--parallel N` set the limit, from 1 to 5. A value outside that range stops the run. `--parallel 1` runs one item at a time.
 - The new agent `relay:scheduler` reads all items of the run before it starts. It writes `.relay/runs/<run id>/schedule.json` with these facts for each item: the earlier items that it needs, whether it must run alone, and one reason. If the file is missing or wrong, the run goes one item at a time.
@@ -13,7 +13,17 @@ One real run tested the worktrees. No real run tested the parallel run of step 4
 - The run skill now works in a loop. `relay-script schedule next` says what to do, and the stage agents run in the background. The run state is in `.git/relay/runs/<run id>.json`, so the orchestrator can continue after it loses its context.
 - `relay-script queue assign` gives each item of a run its id before the first item starts, so that the schedule can name the items. `relay-script state replan` sends an item with a plan and no code back to the plan stage.
 - The record commit of a blocked or stopped item now adds only its own item folder and `QUEUE.md`, because other items are still at work.
-- The status panel still shows one agent. It does not yet show all active items.
+- The status panel now follows several agents and several active items. With one active item, it looks as before. With more, it shows one row for each item and one for each agent, and the header says how many items work.
+- A budget stops new items. `max_cost_usd` in `.relay/config.json` or `--budget USD` sets it. A hook writes the cost of the session to `.git/relay/session.json`, and `relay_budget.py` reads it. A usage brake lowers the limit by one from 80 percent of a usage window of the account, and to one from 95 percent. A run with a budget does not start if the cost cannot be read.
+- `relay-script schedule outcome` writes `outcome.json`: the time of each stage, the rounds and the failures of each item, the peak of agents, and the cost. `relay-script schedule notes` adds the limit, the cost, and the held items to the run report.
+- A hook stops a Relay agent that repeats a tool call that fails the same way. The fourth identical call is refused.
+- The run lock records the time of the last action. `/relay:status` shows how long ago it was, so that you can tell a dead run from a slow one. Only `relay-script state unlock --force` takes a lock.
+- Items at the same time can read each other's brief, plan, and scope. The brief writer and the plan writer get one `Other item folder` line for each.
+- A review that passes must give evidence in each row of its table. If it does not, the run asks for one more review, and then blocks the item.
+- `/relay:stop <item id>` stops one item now and keeps its code on its branch.
+- The new option `--branch NAME`, or `target_branch` in `.relay/config.json`, collects the items on a branch that you name, with no run branch. The run stops if the branch is `main` or `master`, does not exist, is checked out in another worktree, or needs a switch with uncommitted changes.
+- `relay-script worktree branch` now chooses the run branch. The run skill used to do that itself.
+- Raised the plugin version to 0.11.0.
 - A model-free test on a scratch repository ran three items. Two ran together, the third waited for the file of the first, planned again, and all three reached the run branch in queue order.
 
 - A real run on 2026-12-09 used a scratch repository with two small items. Both items reached `[x]`, each with one commit on the run branch. The run took 7.4 minutes and cost $2.31. It left no worktree and no run lock, and no agent wrote outside its work folder.

@@ -2,6 +2,7 @@
 // The stage order, the loops, and the round limit are data from `relay_state.py status`.
 
 import type {
+  RelayAgent,
   RelayItem,
   RelayRun,
   RelayRunPhase,
@@ -24,9 +25,10 @@ export type RunArgs = {
 
 export type RunEvent =
   | { type: 'started'; max: number | null; stopAfter: RelayStopAfter | null }
-  | { type: 'agentStarted'; agentType: string; itemId: string | null; isBackground: boolean; now: number }
-  | { type: 'agentModel'; model: string }
-  | { type: 'agentEnded' }
+  | { type: 'agentStarted'; key: string; agentType: string; itemId: string | null; isBackground: boolean; now: number }
+  | { type: 'agentModel'; key: string; model: string; agentId: string }
+  // An agent that ended, by its id. An agent that the engine did not start has no id, so its key names it.
+  | { type: 'agentEnded'; agentId?: string; key?: string }
   | { type: 'statusRead'; status: RelayStatus }
   | { type: 'turnEnded'; reason: 'answer' | 'aborted' | 'refusal' | 'error'; left: number }
   | { type: 'dismissed' }
@@ -47,7 +49,7 @@ export type QueueCounts = {
   done: number
   blocked: number
   stopped: number
-  isWorking: boolean // an item is current
+  working: number // the items that are active now
   left: number
   total: number
 }
@@ -87,7 +89,7 @@ function newRun(max: number | null, stopAfter: RelayStopAfter | null): RelayRun 
     max,
     stopAfter,
     itemIds: [],
-    agent: null,
+    agents: [],
     pauseSeen: false,
   }
 }
@@ -96,10 +98,9 @@ function isBlocked(item: RelayItem): boolean {
   return item.status === 'blocked' || item.next?.stage === 'blocked'
 }
 
-/** The item that the run works on now: the last one it took up, while that one has not ended. */
-function currentItem(status: RelayStatus): RelayItem | null {
-  const last = status.items.at(-1)
-  return last?.status === 'in_progress' && last.next?.stage !== 'stop' ? last : null
+/** The items that the run works on now: those that it took up and has not ended. */
+function activeItems(status: RelayStatus): RelayItem[] {
+  return status.items.filter(item => item.status === 'in_progress' && item.next?.stage !== 'stop')
 }
 
 function outcomeOf(item: RelayItem): 'done' | 'blocked' | 'stopped' {
@@ -112,17 +113,17 @@ function outcomeOf(item: RelayItem): 'done' | 'blocked' | 'stopped' {
  * the run took up after that snapshot cannot count twice.
  */
 export function queueCounts(status: RelayStatus, max: number | null): QueueCounts {
-  const current = currentItem(status)
-  const ended = status.items.filter(item => item !== current).map(outcomeOf)
+  const active = activeItems(status)
+  const ended = status.items.filter(item => !active.includes(item)).map(outcomeOf)
   const count = (outcome: string) => ended.filter(each => each === outcome).length
-  const taken = ended.length + (current ? 1 : 0)
+  const taken = ended.length + active.length
   const left = max === null ? status.left : Math.max(0, Math.min(status.left, max - taken))
 
   return {
     done: count('done'),
     blocked: count('blocked'),
     stopped: count('stopped'),
-    isWorking: current !== null,
+    working: active.length,
     left,
     total: taken + left,
   }
@@ -130,17 +131,17 @@ export function queueCounts(status: RelayStatus, max: number | null): QueueCount
 
 function readIntoRun(run: RelayRun, status: RelayStatus): RelayRun {
   // Before the first item, a flag is a leftover that the run clears at its start.
-  // The run takes the flag only after an item ended, so a flag that goes away
-  // while an item is current was withdrawn.
+  // The run takes the flag only after the items ended, so a flag that goes away
+  // while an item is active was withdrawn.
   const pauseSeen =
-    status.items.length > 0 && (status.pause_requested || (run.pauseSeen && !currentItem(status)))
+    status.items.length > 0 && (status.pause_requested || (run.pauseSeen && activeItems(status).length === 0))
 
   return { ...run, pauseSeen }
 }
 
 function endTurn(run: RelayRun, reason: string, left: number): RelayRun | null {
   // A background agent outlives the turn that started it, and the run goes on.
-  if (reason === 'answer' && run.agent?.isBackground) return run
+  if (reason === 'answer' && run.agents.some(agent => agent.isBackground)) return run
   // A run that took up no item has nothing to summarize.
   if (run.itemIds.length === 0) return null
 
@@ -148,7 +149,7 @@ function endTurn(run: RelayRun, reason: string, left: number): RelayRun | null {
   const phase: RelayRunPhase =
     reason === 'answer' ? answered : reason === 'aborted' ? 'interrupted' : 'failed'
 
-  return { ...run, phase, agent: null }
+  return { ...run, phase, agents: [] }
 }
 
 export function reduce(run: RelayRun | null, event: RunEvent): RelayRun | null {
@@ -162,10 +163,20 @@ export function reduce(run: RelayRun | null, event: RunEvent): RelayRun | null {
     const { itemId } = event
     const isNewItem = itemId !== null && !active.itemIds.includes(itemId)
 
+    const agent: RelayAgent = {
+      key: event.key,
+      id: '',
+      type: event.agentType,
+      itemId,
+      model: '',
+      isBackground: event.isBackground,
+      startedAt: event.now,
+    }
+
     return {
       ...active,
       itemIds: isNewItem ? [...active.itemIds, itemId] : active.itemIds,
-      agent: { type: event.agentType, model: '', isBackground: event.isBackground, startedAt: event.now },
+      agents: [...active.agents, agent],
     }
   }
 
@@ -173,9 +184,17 @@ export function reduce(run: RelayRun | null, event: RunEvent): RelayRun | null {
 
   switch (event.type) {
     case 'agentModel':
-      return run.agent ? { ...run, agent: { ...run.agent, model: event.model } } : run
+      return {
+        ...run,
+        agents: run.agents.map(agent =>
+          agent.key === event.key ? { ...agent, model: event.model, id: event.agentId } : agent,
+        ),
+      }
     case 'agentEnded':
-      return { ...run, agent: null }
+      return {
+        ...run,
+        agents: run.agents.filter(agent => !(agent.id === event.agentId || agent.key === event.key)),
+      }
     case 'statusRead':
       return readIntoRun(run, event.status)
     case 'turnEnded':
@@ -206,7 +225,7 @@ export function queueBar(counts: QueueCounts): Row {
     ...repeated('done', counts.done),
     ...repeated('failed', counts.blocked),
     ...repeated('waiting', counts.stopped),
-    ...repeated('current', counts.isWorking ? 1 : 0),
+    ...repeated('current', counts.working),
     ...repeated('waiting', counts.left),
   ]
   const width = Math.min(marks.length, BAR_MAX_CELLS)
@@ -264,7 +283,7 @@ function stageText(run: RelayRun, item: RelayItem, maxRounds: number): string {
   const name = stageName(next.stage) + round
 
   if (run.phase !== 'running') return `stopped during ${name}`
-  const isRunning = run.agent?.type === AGENT_PREFIX + next.agent
+  const isRunning = run.agents.some(agent => agent.itemId === item.id && agent.type === AGENT_PREFIX + next.agent)
   return `${isRunning ? '' : 'next: '}${name}`
 }
 
@@ -288,15 +307,28 @@ function minutes(ms: number): string {
   return ms < 60_000 ? '<1 min' : `${Math.floor(ms / 60_000)} min`
 }
 
-function agentRow(run: RelayRun, now: number): Row | null {
-  const { agent } = run
-  if (!agent) return null
+/** An item id without its date, which every item of a run shares. */
+const shortId = (id: string) => id.replace(/^\d{4}-\d{2}-\d{2}-/, '')
 
-  const name = agent.type.slice(AGENT_PREFIX.length)
-  const family = /opus|sonnet|haiku|fable/.exec(agent.model)?.[0] ?? agent.model
-  const text = [name, family, minutes(now - agent.startedAt)].filter(Boolean).join(SEPARATOR)
+/** One row for each agent at work. With several, each names its item, and only the first has the label. */
+function agentRows(run: RelayRun, now: number): Row[] {
+  const isMany = run.agents.length > 1
 
-  return labelled('agent', { text })
+  return run.agents.map((agent, index) => {
+    const name = agent.type.slice(AGENT_PREFIX.length)
+    const family = /opus|sonnet|haiku|fable/.exec(agent.model)?.[0] ?? agent.model
+    const item = isMany && agent.itemId ? shortId(agent.itemId) : ''
+    const text = [name, family, minutes(now - agent.startedAt), item].filter(Boolean).join(SEPARATOR)
+
+    return labelled(index === 0 ? 'agent' : '', { text })
+  })
+}
+
+/** An active item on one row, when several items run at the same time. */
+function activeItemRow(run: RelayRun, item: RelayItem, maxRounds: number): Row {
+  const marks = item.stages.map(entry => MARKS[stageMark(entry, false)])
+
+  return labelled('item', ...marksAndText(marks, { text: `${stageText(run, item, maxRounds)}${SEPARATOR}${item.title}` }))
 }
 
 const PHASE_COLORS: Record<RelayRunPhase, Segment['color']> = {
@@ -315,11 +347,15 @@ function queueState(run: RelayRun, status: RelayStatus, counts: QueueCounts): Se
   }
   if (status.items.length === 0) return [{ text: 'starting' }]
 
-  const position = counts.isWorking
-    ? `task ${counts.done + counts.blocked + counts.stopped + 1}/${counts.total}`
-    : 'between items'
+  const finished = counts.done + counts.blocked + counts.stopped
+  const position =
+    counts.working === 0
+      ? 'between items'
+      : counts.working === 1
+        ? `task ${finished + 1}/${counts.total}`
+        : `${counts.working} working${SEPARATOR}${finished}/${counts.total} done`
   const pause: Segment[] = status.pause_requested
-    ? [{ text: `${SEPARATOR}pauses after this item`, color: 'warning' }]
+    ? [{ text: `${SEPARATOR}pauses after ${counts.working > 1 ? 'these items' : 'this item'}`, color: 'warning' }]
     : []
 
   return [{ text: position }, ...pause]
@@ -340,10 +376,13 @@ function headerRow(run: RelayRun, status: RelayStatus | null): Row {
 function adviceRows(phase: RelayRunPhase, status: RelayStatus): Row[] {
   if (phase === 'finished') return [labelled('see', { text: 'the run report above' })]
 
-  const stage = phase === 'paused' ? undefined : currentItem(status)?.next?.stage
-  const command = stage
-    ? `/relay:run resumes this item at ${stageName(stage)}`
-    : '/relay:run continues with the next item'
+  const active = phase === 'paused' ? [] : activeItems(status)
+  const stage = active.length === 1 ? active[0]?.next?.stage : undefined
+  const command = active.length > 1
+    ? '/relay:run resumes these items'
+    : stage
+      ? `/relay:run resumes this item at ${stageName(stage)}`
+      : '/relay:run continues with the next item'
   const rows = [labelled('next', { text: command })]
 
   return phase === 'failed' ? [labelled('see', { text: 'the error above' }), ...rows] : rows
@@ -351,16 +390,19 @@ function adviceRows(phase: RelayRunPhase, status: RelayStatus): Row[] {
 
 function bodyRows(run: RelayRun, status: RelayStatus, now: number): Row[] {
   const { phase } = run
-  const item = status.items.at(-1)
+  const active = activeItems(status)
+  // With one active item, the band shows it. Between items, it shows the one that ended last.
+  const item = active.length === 1 ? active[0] : status.items.at(-1)
   // A finished or paused run has no item left to look at.
-  const showsItem = item && phase !== 'finished' && phase !== 'paused'
-  const agent = agentRow(run, now)
+  const isOver = phase === 'finished' || phase === 'paused'
+  const itemBlock =
+    isOver || !item
+      ? []
+      : active.length > 1
+        ? active.map(each => activeItemRow(run, each, status.max_rounds))
+        : itemRows(run, item, status.max_rounds)
 
-  return [
-    ...(showsItem ? itemRows(run, item, status.max_rounds) : []),
-    ...(agent ? [agent] : []),
-    ...(phase === 'running' ? [] : adviceRows(phase, status)),
-  ]
+  return [...itemBlock, ...agentRows(run, now), ...(phase === 'running' ? [] : adviceRows(phase, status))]
 }
 
 /** The rows of the band. `now` is in the milliseconds of `$.clock.now()`. */
@@ -370,8 +412,7 @@ export function toView(
   statusError: string | null,
   now: number,
 ): View {
-  const agent = agentRow(run, now)
-  const body = status ? bodyRows(run, status, now) : agent ? [agent] : []
+  const body = status ? bodyRows(run, status, now) : agentRows(run, now)
   const error = statusError ? [labelled('error', { text: statusError, color: 'error' })] : []
 
   return { rows: [headerRow(run, status), ...body, ...error], canDismiss: run.phase !== 'running' }

@@ -75,7 +75,8 @@ function engine(on: On) {
   })
   on('command.run', () => ({ text: 'command ran' }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
-  on('agent.spawn', () => ({ model: 'claude-sonnet-5-5', agentId: 'a1' }))
+  let spawned = 0
+  on('agent.spawn', () => ({ model: 'claude-sonnet-5-5', agentId: `a${++spawned}` }))
   on('agent.report', (_, e) => ({ text: e.text }))
   on('turn.complete', () => ({ text: 'turn over' }))
 
@@ -90,10 +91,10 @@ const command = ($: Engine, args = '') =>
     presentation: { isFullscreen: false, columns: 80 },
   })
 
-const spawn = ($: Engine, background = false) =>
+const spawn = ($: Engine, background = false, toolUseId = 't1', itemId = ID) =>
   $.agent.spawn({
-    tool_use_id: 't1',
-    prompt: `Item folder: C:\\repo\\.relay\\items\\${ID}`,
+    tool_use_id: toolUseId,
+    prompt: `Item folder: C:\\repo\\.relay\\items\\${itemId}`,
     description: 'review',
     subagentType: 'relay:reviewer',
     provider: { plugin: 'relay', tier: 'user' },
@@ -102,9 +103,9 @@ const spawn = ($: Engine, background = false) =>
     fork: false,
   })
 
-const report = ($: Engine) =>
+const report = ($: Engine, agentId = 'a1') =>
   $.agent.report({
-    agentId: 'a1',
+    agentId,
     subagentType: 'relay:reviewer',
     provider: { plugin: 'relay', tier: 'user' },
     status: 'completed',
@@ -170,6 +171,39 @@ describe('events', () => {
     expect(world.calls.length).toBe(calls + 1)
   })
 
+  test('the poll writes what the session spent, for the budget of the script', async ($, on) => {
+    const { clock } = engine(on)
+    const writes: { path: string; text: string }[] = []
+    on('session.usage', () => ({
+      value: { startedAt: 0, context: {}, rateLimits: [{ kind: 'five_hour', percentUsed: 12 }], cost: { usd: 3.5 } } as never,
+    }))
+    on('fs.write', (_, e) => {
+      writes.push({ path: e.path, text: e.text })
+      return { value: undefined as never }
+    })
+
+    await command($)
+    await clock.settle()
+    await clock.advance(5000)
+    await clock.settle()
+
+    expect(writes.length).toBeGreaterThan(0)
+    expect(writes.at(-1)?.path.replaceAll('\\', '/')).toMatch(/\.git\/relay\/session\.json$/)
+    expect(JSON.parse(writes.at(-1)?.text ?? '')).toMatchObject({ cost_usd: 3.5, five_hour: 12, seven_day: 0 })
+  })
+
+  test('a session that cannot be read does not disturb the run', async ($, on) => {
+    const { clock } = engine(on)
+
+    await command($)
+    await clock.settle()
+    await clock.advance(5000)
+    await clock.settle()
+
+    expect(await spawn($)).toEqual({ model: 'claude-sonnet-5-5', agentId: 'a1' })
+    await clock.settle()
+  })
+
   for (const failure of ['missing', 'broken'] as const) {
     test(`uses python when python3 is ${failure}, and looks for it only once`, async ($, on) => {
       const { clock, world } = engine(on)
@@ -217,6 +251,29 @@ for (const surface of SURFACES) {
       await report($)
       await clock.settle()
       await shows(ui, 'next: review')
+    })
+
+    test('two items at work show a row each, and one report removes one agent', async ($, on) => {
+      const { clock, world } = engine(on)
+      const other = { ...RUNNING, id: '2026-12-06-other-item', title: 'Fix the export button' }
+      world.status = { ...world.status, items: [RUNNING, other] }
+
+      await command($)
+      await spawn($, true, 't1')
+      await spawn($, true, 't2', other.id)
+      await clock.settle()
+      const ui = await $.ui.mount(band(surface))
+
+      await shows(ui, '2 working')
+      await shows(ui, 'Add retry backoff to the fetch client')
+      await shows(ui, 'Fix the export button')
+      await shows(ui, 'reviewer · sonnet · <1 min · retry-backoff')
+      await shows(ui, 'reviewer · sonnet · <1 min · other-item')
+
+      await report($, 'a1')
+      await clock.settle()
+      expect(await ui.find({ type: 'Text', text: /retry-backoff$/ })).toBeUndefined()
+      await shows(ui, 'agent   reviewer · sonnet · <1 min')
     })
 
     test('draws the marks as one image per row, except on the terminal', async ($, on) => {

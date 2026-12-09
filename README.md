@@ -29,9 +29,9 @@ claude plugin install relay@relay-harness
 ## Use
 
 1. Add an item with `/relay:add <description>`, or edit `QUEUE.md` in the target repository.
-2. Process the queue with `/relay:run`. Options: `--max N` limits the number of items, `--parallel N` sets how many items run at the same time (default 3, from 1 to 5), `--dry-run` prints the stages, models, and hook points without a model call, and `--stop-after brief|plan|impl` stops each item after that stage so that you can read the artifacts first. The next run continues from the stored stage.
+2. Process the queue with `/relay:run`. Options: `--max N` limits the number of items, `--parallel N` sets how many items run at the same time (default 3, from 1 to 5), `--budget USD` stops new items when the money runs out, `--branch NAME` collects the items on a branch of your own, `--dry-run` prints the stages, models, and hook points without a model call, and `--stop-after brief|plan|impl` stops each item after that stage so that you can read the artifacts first. The next run continues from the stored stage.
 3. Check the queue with `/relay:status`.
-4. To stop a run after the item that it is working on, run `/relay:pause` in another session in the same repository. `/relay:pause --cancel` withdraws the request.
+4. To stop a run after the items that it is working on, run `/relay:pause` in another session in the same repository. `/relay:pause --cancel` withdraws the request. To stop one item now, run `/relay:stop <item id>`.
 5. See the prompt proposals of all repositories with `/relay:proposals`, and record your decision on each one.
 
 The run creates the branch `relay/run-<date>-<n>` and makes one commit for each finished item, with a message that describes the code change. Each item changes code in its own git worktree, a second working folder, so unfinished code stays off the run branch. It never pushes. Artifacts for each item are in `.relay/items/<id>/`. The run report is `.relay/runs/<run id>/RUN-REPORT.md`. It connects each item to its commit hash.
@@ -105,9 +105,9 @@ To check the TypeScript types, first start `claude --plugin-dir .` once in this 
 
 ## Layout
 
-- `hooks/` holds the status panel and the write guard. `register.ts` loads both. `status-model.ts` is the pure logic of the panel, and `status-panel.tsx` holds its event hooks and drawing. `write-guard.ts` denies an agent edit outside the folders of its item.
+- `hooks/` holds the status panel, the write guard, the loop guard, and the writer of the session file. `register.ts` loads them. `status-model.ts` is the pure logic of the panel, and `status-panel.tsx` holds its event hooks and drawing. `write-guard.ts` denies an agent edit outside the folders of its item.
 - `types/` declares the values that the status panel keeps for a session.
-- `skills/` holds the `add`, `run`, `status`, `clean`, `pause`, `proposals`, `decision-policy`, `quality-rubric`, and `work-folder` skills. The quality rubric is the one definition of the code quality bar. The plan writer, the implementer, and the quality reviewer preload it.
+- `skills/` holds the `add`, `run`, `status`, `clean`, `pause`, `stop`, `proposals`, `decision-policy`, `quality-rubric`, and `work-folder` skills. The quality rubric is the one definition of the code quality bar. The plan writer, the implementer, and the quality reviewer preload it.
 - `agents/` holds the stage agents, the scheduler, the integration checker, and the hook runner.
 - `bin/relay-script` runs the six scripts with `python3` or `python`. The skills call it.
 - `scripts/relay_queue.py` is the only code that writes `QUEUE.md`.
@@ -116,6 +116,7 @@ To check the TypeScript types, first start `claude --plugin-dir .` once in this 
 - `scripts/relay_instructions.py` reads `.relay/instructions.md` and rejects bad headings.
 - `scripts/relay_worktree.py` makes the worktree of an item and adds the finished item to the run branch.
 - `scripts/relay_schedule.py` decides which items run at the same time and what the run does next. It keeps the run state in `.git/relay/`.
+- `scripts/relay_budget.py` reads what the session spent, and applies the budget and the usage brake.
 - `templates/` holds the section skeletons for the artifacts.
 - `docs/changelog.md` records each change to a prompt, and why.
 
@@ -139,7 +140,7 @@ These parts are not tested on a real item:
 - the 0.9.0 commit messages, and the review of a work-in-progress commit by its stored hash
 - the current layout of the status panel, in a terminal or in Claude Desktop
 - the project instructions of 0.10.0, and the status panel during their steps
-- the parallel run of 0.11.0: the scheduler agent, `scope.json`, background stage agents, and the integration checker
+- the parallel run of 0.11.0: the scheduler agent, `scope.json`, background stage agents, the integration checker, the budget, the usage brake, the loop guard, `/relay:stop`, and the target branch
 - the integration checker, a conflict, a refusal by the write guard, and a blocked or stopped item in the worktrees of 0.11.0 (one real run covered two items that went through without a problem)
 - the install from GitHub
 - macOS and Linux

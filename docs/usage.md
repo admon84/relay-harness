@@ -9,7 +9,7 @@ Relay keeps all of its other files in that same project:
 - `QUEUE.md` holds your items.
 - `.relay/items/<id>/` holds the files for each item: brief, plan, log, review, decisions, and test guide.
 - `.relay/runs/<run id>/RUN-REPORT.md` holds the report of each run.
-- `.relay/config.json` holds optional settings for the project.
+- `.relay/config.json` holds optional settings for the project: `proof_command`, `setup_command`, `max_parallel`, `max_cost_usd`, `item_cost_estimate_usd`, and `target_branch`.
 - `.relay/instructions.md` holds optional steps that you add to a run. See Project instructions.
 - `.relay/lessons.md` holds the traps of the project that Relay learned. Each item can add up to three. You can edit or delete entries.
 - `.claude/worktrees/` holds the worktree of each item that is not complete. Git ignores it.
@@ -70,9 +70,54 @@ To change the limit, set `max_parallel` in `.relay/config.json`, or give `--para
 }
 ```
 
+Items that run at the same time can read each other's brief, plan, and scope, so a plan avoids a conflict and a decision that another item already made. They never write in each other's folders.
+
 More items at the same time reach the rate limit of your account sooner. Worktrees do not separate ports, databases, or other services on your computer. If your tests share one of them, set `max_parallel` to 1.
 
 If an item that another item needs is blocked, the later item stays queued, and the final message says why.
+
+### Limits on cost and usage
+
+Two brakes protect your account. Both use figures that the Relay hooks module writes after each turn, so they work only where the hooks module runs.
+
+- A budget. Set `max_cost_usd` in `.relay/config.json`, or give `--budget USD` for one run. When the money that remains cannot pay for one more item, no new item starts. Items that already run finish. Before an item ends, Relay estimates the cost of one item from `item_cost_estimate_usd` (default 2.0 dollars). After that, it uses the average cost of the items that ended. The estimate is high in a parallel run, so the budget can stop new items a little early. If the cost of the session cannot be read, the run does not start with a budget.
+- A usage brake. When 80 percent of a usage window of your account is gone, one item less runs at the same time. From 95 percent, one item runs. The brake lifts when the window falls. These two numbers are estimates.
+
+```json
+{
+  "max_cost_usd": 10,
+  "item_cost_estimate_usd": 1.5
+}
+```
+
+The run report names the limit that was in force, the most agents that worked at the same time, the money that the session spent, and the items that stayed queued. `.relay/runs/<run id>/outcome.json` holds the time of each stage of each item, and the rounds and failures of the item. Use it to tune `max_parallel`.
+
+### Stop one item
+
+`/relay:pause` lets the active items finish. `/relay:stop <item id>` stops one item now. The run stops its agent, saves its code on its branch, and leaves the item in progress. The other items go on. The next `/relay:run` continues it. `/relay:stop <item id> --cancel` withdraws the request.
+
+A guard in the hooks module stops an agent that repeats a tool call that fails the same way three times. The fourth call is refused, and the agent must change its approach or block the item. The reviewer must also give evidence for each criterion that it passes: the command and its result, or the file and line. The run asks for a new review once if the evidence is missing, and it blocks the item the second time.
+
+### Target branch
+
+By default, a run makes the branch `relay/run-<date>-<n>`, so that you can test the work before it reaches your own branch. To collect the items on a branch of your own, set it for the project:
+
+```json
+{
+  "target_branch": "admon/dev"
+}
+```
+
+For one run, `/relay:run --branch admon/ui` replaces that value. Relay then makes no run branch. Each item arrives on the target branch as one commit, as soon as it passes integration, and a reviewed item arrives before you test it. To remove one item, run `git revert <commit>`.
+
+The run stops before the first item in these cases:
+
+- The target is `main` or `master`.
+- The target branch does not exist. A typing error must not create a branch.
+- Another worktree has the target branch checked out.
+- The main checkout is on another branch and has uncommitted changes.
+
+Relay never pushes the target branch. Each branch has its own copy of `QUEUE.md`, so keep the items for a branch in the queue on that branch.
 
 ## Project instructions
 

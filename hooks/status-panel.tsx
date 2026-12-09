@@ -6,6 +6,7 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import type { RelayStatus } from '../types'
 import { marksSvg } from './mark-svg'
+import { writeSession } from './session-file'
 import { AGENT_PREFIX, parseItemId, parseRunArgs, reduce, statusArgs, toView } from './status-model'
 import type { Row, RunEvent } from './status-model'
 
@@ -105,7 +106,10 @@ async function syncTimer($: EngineInterface) {
     timer = null
     return
   }
-  timer ??= $.clock.every(POLL_MS, () => void refresh($))
+  timer ??= $.clock.every(POLL_MS, () => {
+    void refresh($)
+    void writeSession($)
+  })
 }
 
 export const register: Register = on => {
@@ -125,6 +129,7 @@ export const register: Register = on => {
       await dispatch($, { type: 'started', max, stopAfter })
       await syncTimer($)
       void refresh($)
+      void writeSession($)
     }
 
     return next(e)
@@ -133,8 +138,11 @@ export const register: Register = on => {
   on('agent.spawn', async ($, e, next) => {
     if (!e.subagentType.startsWith(AGENT_PREFIX)) return next(e)
 
+    // Several spawns of one message run at the same time, and each Agent tool call has its own id.
+    const key = e.tool_use_id
     await dispatch($, {
       type: 'agentStarted',
+      key,
       agentType: e.subagentType,
       itemId: parseItemId(e.prompt),
       isBackground: e.background,
@@ -143,7 +151,12 @@ export const register: Register = on => {
     await syncTimer($)
 
     const result = await next(e)
-    await dispatch($, result.deny === undefined ? { type: 'agentModel', model: result.model } : { type: 'agentEnded' })
+    await dispatch(
+      $,
+      result.deny === undefined
+        ? { type: 'agentModel', key, model: result.model, agentId: result.agentId ?? '' }
+        : { type: 'agentEnded', key },
+    )
     void refresh($)
 
     return result
@@ -151,7 +164,7 @@ export const register: Register = on => {
 
   on('agent.report', async ($, e, next) => {
     if (e.subagentType.startsWith(AGENT_PREFIX)) {
-      await dispatch($, { type: 'agentEnded' })
+      await dispatch($, { type: 'agentEnded', agentId: e.agentId })
       void refresh($)
     }
 

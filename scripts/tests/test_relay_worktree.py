@@ -2,8 +2,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import date
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -311,6 +313,100 @@ class SaveAndRemoveTests(RepositoryTest):
         self.assertTrue(path.exists())
 
 
+TODAY = date(2026, 12, 9)
+
+
+class BranchTests(RepositoryTest):
+    def current(self):
+        return self.git("branch", "--show-current")
+
+    def make_target(self, name="admon/dev"):
+        self.git("branch", name, "main")
+
+    def test_on_a_run_branch_without_a_target_it_stays_there(self):
+        result = wt.start_branch(self.root, None, TODAY)
+        self.assertEqual(result, {"branch": RUN_BRANCH, "run_id": RUN_ID, "target": False, "created": False})
+        self.assertEqual(self.current(), RUN_BRANCH)
+
+    def test_on_another_branch_without_a_target_it_makes_a_run_branch_and_counts_the_old_ones(self):
+        self.git("switch", "-q", "main")
+        first = wt.start_branch(self.root, None, TODAY)
+        self.assertEqual((first["branch"], first["created"]), ("relay/run-2026-12-09-1", True))
+        self.git("switch", "-q", "main")
+        self.assertEqual(wt.start_branch(self.root, None, TODAY)["run_id"], "2026-12-09-2")
+
+    def test_a_target_branch_takes_the_place_of_the_run_branch(self):
+        self.make_target()
+        result = wt.start_branch(self.root, "admon/dev", TODAY)
+        self.assertEqual(result, {"branch": "admon/dev", "run_id": "2026-12-09-1", "target": True, "created": False})
+        self.assertEqual(self.current(), "admon/dev")
+        self.assertNotIn("relay/run-2026-12-09-1", self.git("branch", "--list"))
+
+    def test_the_run_id_counts_the_runs_of_the_day_and_not_the_branches(self):
+        self.make_target()
+        (self.root / ".relay" / "runs" / "2026-12-09-1").mkdir(parents=True)
+        (self.root / ".relay" / "runs" / "2026-12-08-4").mkdir(parents=True)
+        self.assertEqual(wt.start_branch(self.root, "admon/dev", TODAY)["run_id"], "2026-12-09-2")
+
+    def test_the_configuration_names_the_target_and_the_flag_replaces_it(self):
+        self.make_target("admon/dev")
+        self.make_target("admon/ui")
+        self.write(".relay/config.json", '{"target_branch": "admon/dev"}')
+        self.commit("Configure")
+        self.assertEqual(wt.start_branch(self.root, None, TODAY)["branch"], "admon/dev")
+        self.assertEqual(wt.start_branch(self.root, "admon/ui", TODAY)["branch"], "admon/ui")
+
+    def test_a_protected_target_stops_the_run(self):
+        for name in ("main", "master"):
+            with self.assertRaisesRegex(wt.WorktreeError, "never commits"):
+                wt.start_branch(self.root, name, TODAY)
+        self.assertEqual(self.current(), RUN_BRANCH)
+
+    def test_a_target_that_does_not_exist_is_not_created(self):
+        with self.assertRaisesRegex(wt.WorktreeError, "does not exist"):
+            wt.start_branch(self.root, "admon/typo", TODAY)
+        self.assertNotIn("admon/typo", self.git("branch", "--list"))
+
+    def test_a_target_that_another_worktree_holds_stops_the_run(self):
+        self.make_target()
+        other = self.root.parent / "other"
+        self.git("worktree", "add", "-q", str(other), "admon/dev")
+        with self.assertRaisesRegex(wt.WorktreeError, "is checked out in"):
+            wt.start_branch(self.root, "admon/dev", TODAY)
+        self.assertEqual(self.current(), RUN_BRANCH)
+
+    def test_uncommitted_changes_stop_the_switch(self):
+        self.make_target()
+        self.write("app.txt", "changed" + chr(10))
+        with self.assertRaisesRegex(wt.WorktreeError, "uncommitted changes"):
+            wt.start_branch(self.root, "admon/dev", TODAY)
+        self.assertEqual(self.current(), RUN_BRANCH)
+
+    def test_a_checkout_that_is_on_the_target_already_needs_no_clean_tree(self):
+        self.make_target()
+        self.git("switch", "-q", "admon/dev")
+        self.write("QUEUE.md", "- [ ] New item" + chr(10))
+        self.assertEqual(wt.start_branch(self.root, "admon/dev", TODAY)["branch"], "admon/dev")
+
+    def test_a_target_that_is_not_a_name_is_refused(self):
+        for value in ("5", "[]", '""'):
+            self.write(".relay/config.json", '{"target_branch": %s}' % value)
+            with self.assertRaisesRegex(wt.WorktreeError, "target_branch must be"):
+                wt.start_branch(self.root, None, TODAY)
+
+    def test_the_items_arrive_on_the_target_branch(self):
+        self.make_target()
+        self.git("switch", "-q", "admon/dev")
+        self.write(".relay/items/%s/00-request.md" % ITEM, "# A" + chr(10))
+        self.write(".relay/items/%s/commit-message.txt" % ITEM, "Add a" + chr(10))
+        path = Path(wt.create(self.root, ITEM, RUN_ID, "admon/dev")["path"])
+        self.write("a.txt", "a" + chr(10), path)
+        wt.prepare(self.root, ITEM, "admon/dev")
+        wt.land(self.root, ITEM, "admon/dev")
+        self.assertEqual(self.git("log", "-1", "--format=%s", "admon/dev"), "Add a")
+        self.assertNotIn("relay/run-2026-12-09", self.git("branch", "--list"))
+
+
 class CheckTests(RepositoryTest):
     def test_passes_with_changed_records_and_a_worktree(self):
         self.start_item()
@@ -324,6 +420,12 @@ class CheckTests(RepositoryTest):
 
 
 class CommandLineTests(RepositoryTest):
+    def test_branch_prints_the_branch_and_the_run_id(self):
+        out = StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(wt.main(["--root", str(self.root), "branch"]), 0)
+        self.assertEqual(json.loads(out.getvalue())["branch"], RUN_BRANCH)
+
     def run_main(self, *args):
         stdout, stderr = StringIO(), StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):

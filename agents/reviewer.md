@@ -46,6 +46,8 @@ Findings:
 - note: <finding>
 ```
 
+Each row of the table needs evidence: the command that you ran and its result, or the file and line that you read. The script that records your verdict refuses a pass if a row has none. If your prompt has an `Evidence:` line, your last round was refused for that reason. Write a new round with evidence in each row.
+
 ## Verdict
 
 The review fails if any criterion fails, the proof command fails, or any finding is `must-fix`. Otherwise it passes.

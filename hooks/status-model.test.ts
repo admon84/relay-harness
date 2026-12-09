@@ -33,13 +33,16 @@ const status = (items: RelayItem[], left = 0, extra: Partial<RelayStatus> = {}):
 const apply = (...events: RunEvent[]): RelayRun | null => events.reduce(reduce, null as RelayRun | null)
 
 const started: RunEvent = { type: 'started', max: null, stopAfter: null }
-const agent = (isBackground = false): RunEvent => ({
+const agent = (isBackground = false, key = 'k1', itemId: string | null = ID): RunEvent => ({
   type: 'agentStarted',
+  key,
   agentType: 'relay:reviewer',
-  itemId: ID,
+  itemId,
   isBackground,
   now: 0,
 })
+const named = (key = 'k1', agentId = 'a1', model = 'opus'): RunEvent => ({ type: 'agentModel', key, model, agentId })
+const agentEnded = (agentId = 'a1'): RunEvent => ({ type: 'agentEnded', agentId })
 const read = (value: RelayStatus): RunEvent => ({ type: 'statusRead', status: value })
 const ended = (reason: 'answer' | 'aborted' | 'refusal' | 'error', left = 0): RunEvent => ({
   type: 'turnEnded',
@@ -71,9 +74,34 @@ describe('reducer', () => {
   })
 
   test('an item that gets several agents is listed once', () => {
-    const run = apply(started, agent(), { type: 'agentEnded' }, agent(), { type: 'agentModel', model: 'opus' })
+    const run = apply(started, agent(), named(), agentEnded(), agent(false, 'k2'), named('k2', 'a2', 'opus'))
     expect(run?.itemIds).toEqual([ID])
-    expect(run?.agent?.model).toBe('opus')
+    expect(run?.agents).toHaveLength(1)
+    expect(run?.agents[0]).toMatchObject({ id: 'a2', model: 'opus', itemId: ID })
+  })
+
+  test('agents of several items run at the same time, and each ends by its own id', () => {
+    const other = '2026-12-06-other-item'
+    const run = apply(
+      started,
+      agent(true, 'k1'),
+      agent(true, 'k2', other),
+      named('k1', 'a1'),
+      named('k2', 'a2'),
+      agentEnded('a1'),
+    )
+    expect(run?.itemIds).toEqual([ID, other])
+    expect(run?.agents.map(each => each.id)).toEqual(['a2'])
+  })
+
+  test('a spawn that the engine refused ends by its key', () => {
+    const run = apply(started, agent(true, 'k1'), agent(true, 'k2'), { type: 'agentEnded', key: 'k1' })
+    expect(run?.agents.map(each => each.key)).toEqual(['k2'])
+  })
+
+  test('the run goes on while any background agent runs, and ends when none runs', () => {
+    expect(apply(started, agent(true, 'k1'), agent(false, 'k2'), named('k1'), ended('answer'))?.phase).toBe('running')
+    expect(apply(started, agent(true), named(), agentEnded(), ended('answer'))?.phase).toBe('finished')
   })
 
   test('each turn end reason gives its phase', () => {
@@ -111,7 +139,7 @@ describe('reducer', () => {
 
   test('events after the run ended change nothing, and dismiss clears', () => {
     const done = apply(started, agent(), ended('answer'))
-    expect(reduce(done, { type: 'agentEnded' })).toBe(done)
+    expect(reduce(done, agentEnded())).toBe(done)
     expect(reduce(done, { type: 'dismissed' })).toBeNull()
   })
 })
@@ -121,9 +149,16 @@ describe('queue counts', () => {
 
   test('ended items split by outcome, and the current one counts once', () => {
     const counts = queueCounts(status([...earlier, item('in_progress')], 1), null)
-    expect(counts).toEqual({ done: 1, blocked: 1, stopped: 1, isWorking: true, left: 1, total: 5 })
+    expect(counts).toEqual({ done: 1, blocked: 1, stopped: 1, working: 1, left: 1, total: 5 })
     expect(textOf(queueBar(counts))).toBe('\u25cf\u25cf\u25cb\u25cf\u25cb')
     expect(queueBar(counts).map(cell => cell.color)).toEqual(['success', 'error', undefined, 'warning', undefined])
+  })
+
+  test('items that work at the same time count as working', () => {
+    const second = item('in_progress', { id: 'second' })
+    const counts = queueCounts(status([item('done'), item('in_progress'), second], 1), null)
+    expect(counts).toEqual({ done: 1, blocked: 0, stopped: 0, working: 2, left: 1, total: 4 })
+    expect(textOf(queueBar(counts))).toBe('\u25cf\u25cf\u25cf\u25cb')
   })
 
   test('--max caps the total', () => {
@@ -169,7 +204,7 @@ describe('layout', () => {
   })
 
   test('a fix round marks the failure and names the round', () => {
-    const idle = apply(started, agent(), { type: 'agentEnded' })!
+    const idle = apply(started, agent(), named(), agentEnded())!
     expect(rowsOf(idle, status([fixing]))[1]).toBe(
       'stage   \u25cf\u25cf\u25cf\u25cb         next: fix round 1/2',
     )
@@ -189,6 +224,45 @@ describe('layout', () => {
     const fresh = apply(started)!
     expect(rowsOf(fresh, status([], 3))).toEqual(['Relay   \u25cb\u25cb\u25cb          starting'])
     expect(rowsOf(fresh, status([item('done')], 2))[0]).toBe('Relay   \u25cf\u25cb\u25cb          between items')
+  })
+
+  test('items that work at the same time have a row each, and each agent names its item', () => {
+    const second = item('in_progress', {
+      id: '2026-12-06-other-item',
+      title: 'Fix the export button',
+      next: { stage: 'plan', reason: null },
+      stages: [stage('brief', 'done'), stage('plan', 'next', { agent: 'plan-writer' })],
+    })
+    const run = apply(
+      started,
+      agent(true, 'k1'),
+      { type: 'agentStarted', key: 'k2', agentType: 'relay:plan-writer', itemId: second.id, isBackground: true, now: 0 },
+      named('k1', 'a1', 'claude-sonnet-5-5'),
+      named('k2', 'a2', 'claude-opus-5-5'),
+    )!
+
+    expect(rowsOf(run, status([item('in_progress'), second], 1), 120_000)).toEqual([
+      'Relay   \u25cf\u25cf\u25cb          2 working \u00b7 0/3 done',
+      'item    \u25cf\u25cf           review \u00b7 Add retry backoff to the fetch client',
+      'item    \u25cf\u25cf           plan \u00b7 Fix the export button',
+      'agent   reviewer \u00b7 sonnet \u00b7 2 min \u00b7 retry-backoff',
+      '        plan-writer \u00b7 opus \u00b7 2 min \u00b7 other-item',
+    ])
+  })
+
+  test('the pause note says that the active items finish', () => {
+    const second = item('in_progress', { id: 'second' })
+    const run = apply(started, agent(true, 'k1'), named('k1'))!
+    const paused = status([item('in_progress'), second], 1, { pause_requested: true })
+    expect(rowsOf(run, paused)[0]).toContain('pauses after these items')
+  })
+
+  test('an interrupted run with several active items resumes them all', () => {
+    const second = item('in_progress', { id: 'second' })
+    const run = apply(started, agent(), ended('aborted'))!
+    expect(rowsOf(run, status([item('in_progress'), second], 1)).at(-1)).toBe(
+      'next    /relay:run resumes these items',
+    )
   })
 
   test('an ended run says how many items are done', () => {

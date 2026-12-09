@@ -23,16 +23,16 @@ RETRO_NEXT = rs.ItemState(
 )
 
 
-def entry(name, state=rs.ItemState(), mark="~", scope=None):
-    return sc.RunItem(name, line=1, title=name.upper(), mark=mark, state=state, scope=scope)
+def entry(name, state=rs.ItemState(), mark="~", scope=None, halt=False):
+    return sc.RunItem(name, line=1, title=name.upper(), mark=mark, state=state, scope=scope, halt=halt)
 
 
 def make_run(names, begun=(), limit=3, **fields):
     return sc.RunState(tuple(names), limit, begun=tuple(begun), **fields)
 
 
-def plan(items, run, rules=None, stop_after=None, paused=False):
-    return sc.plan_next(items, run, rules or {}, stop_after, paused)
+def plan(items, run, rules=None, stop_after=None, paused=False, **brakes):
+    return sc.plan_next(items, run, rules or {}, stop_after, paused, **brakes)
 
 
 def kinds(result):
@@ -392,6 +392,132 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(result.status, "waiting")
 
 
+class BrakeTests(unittest.TestCase):
+    def test_a_lower_limit_begins_fewer_items(self):
+        items = [entry(name, mark=" ") for name in "abc"]
+        result = plan(items, make_run("abc", limit=3), limit=2)
+        self.assertEqual(kinds(result), [("begin", "a"), ("begin", "b")])
+        self.assertEqual(result.limit, 2)
+
+    def test_a_lower_limit_does_not_stop_the_items_that_run(self):
+        items = [entry("a"), entry("b"), entry("c", mark=" ")]
+        result = plan(items, make_run("abc", begun="ab", limit=3), limit=1)
+        self.assertEqual(kinds(result), [("stage", "a"), ("stage", "b")])
+
+    def test_a_blocked_budget_begins_no_item_but_the_active_items_go_on(self):
+        items = [entry("a"), entry("b", mark=" ")]
+        result = plan(items, make_run("ab", begun="a"), begin_blocked="$1.00 remain")
+        self.assertEqual(kinds(result), [("stage", "a")])
+        self.assertEqual(result.begin_blocked, "$1.00 remain")
+
+    def test_a_blocked_budget_with_nothing_active_ends_the_run(self):
+        result = plan([entry("a", mark=" ")], make_run("a"), begin_blocked="no money")
+        self.assertEqual((result.status, result.actions), ("done", []))
+
+
+class HaltTests(unittest.TestCase):
+    def test_a_stop_request_makes_a_halt_action_with_the_agent_to_stop(self):
+        items = [entry("a", halt=True), entry("b")]
+        run = make_run("ab", begun="ab", busy={"a": sc.Busy("impl", "x1")})
+        result = plan(items, run)
+        self.assertEqual(result.actions[0], {"action": "halt", "id": "a", "agent": "x1"})
+        self.assertEqual(kinds(result), [("halt", "a"), ("stage", "b")])
+
+    def test_an_item_without_an_agent_is_halted_without_one(self):
+        result = plan([entry("a", halt=True)], make_run("a", begun="a"))
+        self.assertEqual(result.actions, [{"action": "halt", "id": "a", "agent": None}])
+
+    def test_an_item_that_integrates_waits_for_its_stop_request(self):
+        run = make_run("a", begun="a", busy={"a": sc.Busy(sc.INTEGRATE_STAGE, "x1")})
+        result = plan([entry("a", state=FINISHED, halt=True)], run)
+        self.assertEqual(result.actions, [])
+        self.assertIn("integrates now", result.waiting[0]["reason"])
+
+    def test_a_halted_item_that_is_marked_stopped_frees_its_place_and_holds_its_dependants(self):
+        rules = {"b": sc.Rule(("a",), reason="x")}
+        items = [entry("a", halt=True), entry("b", mark=" ")]
+        result = plan(items, make_run("ab", begun="a", stopped=("a",)), rules)
+        self.assertEqual([entry["id"] for entry in result.held], ["b"])
+
+    def test_the_stop_request_of_an_item_that_is_not_active_is_ignored(self):
+        result = plan([entry("a", mark="x", halt=True)], make_run("a", begun="a"))
+        self.assertEqual(result.status, "done")
+
+
+class HistoryTests(unittest.TestCase):
+    def test_a_finished_agent_adds_its_time_to_the_history(self):
+        run = sc.mark_busy(make_run("a"), "a", "plan", "x1", now=1000.0)
+        run, _, _ = sc.mark_finished(run, "x1", now=1042.5)
+        self.assertEqual(run.history, ({"item": "a", "stage": "plan", "seconds": 42.5},))
+
+    def test_a_stage_that_ends_without_an_agent_report_adds_its_time_too(self):
+        run = sc.mark_idle(sc.mark_busy(make_run("a"), "a", sc.INTEGRATE_STAGE, None, now=10.0), "a", now=13.0)
+        self.assertEqual(run.history[0]["seconds"], 3.0)
+
+    def test_an_item_that_was_not_busy_adds_nothing(self):
+        self.assertEqual(sc.mark_idle(make_run("a"), "a", now=5.0).history, ())
+
+    def test_a_stage_with_no_start_time_adds_nothing(self):
+        run = sc.mark_idle(sc.mark_busy(make_run("a"), "a", "brief", None), "a", now=5.0)
+        self.assertEqual(run.history, ())
+
+    def test_the_peak_is_the_most_stages_at_the_same_time(self):
+        run = make_run("abc")
+        for name in "abc":
+            run = sc.mark_busy(run, name, "brief", None, now=1.0)
+        run = sc.mark_idle(sc.mark_idle(run, "a", now=2.0), "b", now=2.0)
+        self.assertEqual(sc.mark_busy(run, "a", "plan", None, now=3.0).peak, 3)
+
+
+class OutcomeTests(unittest.TestCase):
+    def test_the_outcome_gives_the_time_and_rounds_of_each_item(self):
+        state = rs.ItemState(
+            completed=rs.DONE_STAGES,
+            review=rs.LoopState(("fail", "pass"), 1),
+            quality=rs.LoopState(("pass",)),
+            commit="abc",
+            integration_failures=("conflict",),
+        )
+        items = [entry("a", state=state, mark="x"), entry("b", mark="!"), entry("c", mark=" ")]
+        run = make_run("abc", begun="ab", limit=3, started=100.0, peak=2, history=(
+            {"item": "a", "stage": "brief", "seconds": 10.0},
+            {"item": "a", "stage": "plan", "seconds": 20.5},
+        ))
+        result = sc.build_outcome("r1", items, run, now=400.0, spent=3.456)
+        self.assertEqual((result["seconds"], result["peak_agents"], result["cost_usd"]), (300.0, 2, 3.46))
+        self.assertEqual(result["items"]["a"]["seconds"], 30.5)
+        self.assertEqual(result["items"]["a"]["fix_rounds"], 1)
+        self.assertEqual(result["items"]["a"]["integration_failures"], ["conflict"])
+        self.assertEqual([each["outcome"] for each in result["items"].values()], ["done", "blocked", "queued"])
+
+    def test_an_item_that_stopped_or_still_works_is_named_so(self):
+        items = [entry("a"), entry("b")]
+        run = make_run("ab", begun="ab", stopped=("a",))
+        result = sc.build_outcome("r1", items, run, now=0.0, spent=None)
+        self.assertEqual((result["items"]["a"]["outcome"], result["items"]["b"]["outcome"]), ("stopped", "active"))
+        self.assertIsNone(result["cost_usd"])
+
+    def test_the_lowest_limit_is_the_serial_limit_for_a_serial_run(self):
+        result = sc.build_outcome("r1", [], make_run("a", serial="x", limit=3), now=0.0, spent=None)
+        self.assertEqual((result["limit"], result["lowest_limit"]), (3, 1))
+
+    def test_the_notes_say_what_limited_the_run(self):
+        budget = sc.rb.Budget(10.0, 2.0, 0.0)
+        run = make_run("ab", limit=3, peak=2, lowest_limit=2, budget=budget, begin_blocked="$1.00 remain")
+        text = sc.render_notes(run, [{"id": "b", "reason": "it needs a, which is blocked"}], 9.0)
+        self.assertIn("Limit: 3", text)
+        self.assertIn("lowered the limit to 2", text)
+        self.assertIn("At most 2 agents", text)
+        self.assertIn("$9.00 in this run of the budget of $10.00", text)
+        self.assertIn("stopped new items: $1.00 remain", text)
+        self.assertIn("- b: it needs a, which is blocked", text)
+
+    def test_a_serial_run_says_why(self):
+        text = sc.render_notes(make_run("ab", serial="the schedule is not usable"), [], None)
+        self.assertIn("one item at a time, because the schedule is not usable", text)
+        self.assertNotIn("stayed queued", text)
+
+
 class FactsTests(unittest.TestCase):
     def test_the_plan_names_the_begun_and_landed_items_and_the_busy_agents(self):
         items = [entry("a", mark="x"), entry("b", state=rs.ItemState(completed=("brief",)))]
@@ -574,6 +700,74 @@ class CommandLineTests(unittest.TestCase):
         self.json_of("busy", "a", "brief")
         self.json_of("agent", "a", "x9")
         self.assertEqual(self.json_of("finished", "--agent", "x9")["id"], "a")
+
+    def write_session(self, **fields):
+        path = self.root / ".git" / "relay" / "session.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"cost_usd": 10.0, "at": sc.time.time() * 1000, **fields}), encoding="utf-8")
+
+    def test_a_budget_needs_a_readable_session_before_the_run_starts(self):
+        code, _, err = self.call("init", "--items", "a,b", "--budget", "5")
+        self.assertEqual(code, 1)
+        self.assertIn("not readable", err)
+
+    def test_a_budget_counts_from_the_cost_at_the_start(self):
+        self.write_session(cost_usd=10.0)
+        result = self.json_of("init", "--items", "a,b", "--parallel", "1", "--budget", "3")
+        self.assertEqual(result["budget_usd"], 3.0)
+        self.write_session(cost_usd=11.0)
+        self.assertEqual(self.json_of("next")["begin_blocked"], None)
+        self.write_session(cost_usd=11.5)
+        blocked = self.json_of("next")
+        self.assertIn("$1.50 remain", blocked["begin_blocked"])
+        self.assertEqual(blocked["actions"], [])
+
+    def test_the_budget_comes_from_the_configuration_too(self):
+        self.write_session(cost_usd=10.0)
+        (self.root / ".relay").mkdir()
+        (self.root / rs.CONFIG_FILE).write_text('{"max_cost_usd": 4, "item_cost_estimate_usd": 1}', encoding="utf-8")
+        self.assertEqual(self.json_of("init", "--items", "a,b", "--parallel", "1")["budget_usd"], 4.0)
+
+    def test_a_usage_window_that_is_nearly_full_lowers_the_limit(self):
+        self.json_of("init", "--items", "a,b,c")
+        self.write_schedule(self.good_schedule())
+        self.json_of("check")
+        self.write_session(five_hour=85)
+        result = self.json_of("next")
+        self.assertEqual((result["limit"], len(result["actions"])), (2, 2))
+        self.assertIn("85%", result["brake"])
+        self.write_session(five_hour=10)
+        self.assertEqual(len(self.json_of("next")["actions"]), 3)
+
+    def test_the_outcome_file_and_the_notes_are_written(self):
+        self.json_of("init", "--items", "a,b", "--parallel", "1")
+        self.json_of("begin", "a")
+        self.json_of("busy", "a", "brief", "--agent", "x1")
+        self.json_of("finished", "--agent", "x1")
+        written = Path(self.json_of("outcome")["written"])
+        data = json.loads(written.read_text(encoding="utf-8"))
+        self.assertEqual((data["run_id"], data["items"]["a"]["stages"][0]["stage"]), ("r1", "brief"))
+        report = self.root / ".relay" / "runs" / "r1" / "RUN-REPORT.md"
+        report.write_text("# Run report: r1\n", encoding="utf-8")
+        self.json_of("notes", "--out", str(report))
+        self.assertIn("## Parallel run", report.read_text(encoding="utf-8"))
+        self.assertIn("one item at a time", report.read_text(encoding="utf-8"))
+
+    def test_a_stop_request_makes_a_halt_action(self):
+        self.json_of("init", "--items", "a,b", "--parallel", "1")
+        rq.update_queue(self.root / "QUEUE.md", lambda text: rq.start_item(text, 1, rq.date(2026, 12, 9))[0])
+        self.json_of("begin", "a")
+        rs.request_halt(self.root, "a")
+        self.assertEqual(self.json_of("next")["actions"][0]["action"], "halt")
+
+    def test_every_call_records_the_last_action_in_the_run_lock(self):
+        lock = rq.lock_path(self.root, rs.RUN_LOCK_FILE)
+        rs.acquire_run_lock(lock, "me", sc.datetime(2020, 1, 1))
+        self.json_of("init", "--items", "a,b", "--parallel", "1")
+        self.assertEqual(rs.lock_info(lock, sc.datetime(2020, 1, 1))["idle_seconds"], 0)
+        self.json_of("next")
+        self.assertGreater(rs.lock_info(lock, sc.datetime.now())["idle_seconds"], -1)
+        self.assertTrue(json.loads(lock.read_text(encoding="utf-8"))["heartbeat"] > "2020-01-02")
 
     def test_an_item_that_left_the_queue_is_skipped(self):
         self.json_of("init", "--items", "a,b", "--parallel", "1")
