@@ -3,7 +3,8 @@
 
 The orchestrator asks `next` which stage comes next and reports each result back
 with `done`, the loop commands (`review` and `fix`, `quality` and `refactor`),
-`integration`, and `commit`. The stage order, the review loops, and the round
+`integration`, and `commit`. `init` starts an item: it stores the queue options of
+the item and writes its request file. The stage order, the review loops, and the round
 limits live here, so they are tested code and not model judgment.
 """
 from __future__ import annotations
@@ -17,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 import relay_instructions as ri
+import relay_options as ro
 import relay_queue as rq
 
 STATE_FILE = "state.json"
@@ -104,6 +106,7 @@ class ItemState:
     quality: LoopState = LoopState()
     commit: str | None = None
     integration_failures: tuple[str, ...] = ()
+    options: ro.Options | None = None  # None until `init` stores them
 
     # Each loop is stored in the field named after its stage, so LOOPS and the
     # fields of this class must change together.
@@ -114,13 +117,18 @@ class ItemState:
         return replace(self, **{spec.stage: loop})
 
     @property
+    def settings(self) -> ro.Options:
+        """The stored options, or the defaults for an item that stored none."""
+        return self.options or ro.Options()
+
+    @property
     def quality_debt(self) -> bool:
         return has_debt(self.quality, QUALITY_LOOP)
 
     def to_json(self) -> dict:
         # The review keys predate the quality loop. They keep their names, so
         # that an older state.json loads without a migration.
-        return {
+        data = {
             "completed": list(self.completed),
             "reviews": list(self.review.results),
             "fix_rounds": self.review.rounds,
@@ -129,6 +137,9 @@ class ItemState:
             "commit": self.commit,
             "integration_failures": list(self.integration_failures),
         }
+        if self.options is not None:
+            data["options"] = self.options.to_json()
+        return data
 
     @classmethod
     def from_json(cls, data: dict) -> "ItemState":
@@ -138,6 +149,7 @@ class ItemState:
             quality=LoopState(tuple(data.get("quality_reviews", ())), int(data.get("refactor_rounds", 0))),
             commit=data.get("commit"),
             integration_failures=tuple(data.get("integration_failures", ())),
+            options=ro.Options.from_json(data["options"]) if "options" in data else None,
         )
 
 
@@ -287,7 +299,7 @@ def record_integration_failure(state: ItemState, failure: str) -> ItemState:
     failures = state.integration_failures + (failure,)
     if len(failures) >= MAX_INTEGRATION_FAILURES:
         return replace(state, integration_failures=failures)
-    return ItemState(completed=("brief",), integration_failures=failures)
+    return ItemState(completed=("brief",), integration_failures=failures, options=state.options)
 
 
 def archive_blocked_note(folder: Path) -> None:
@@ -301,6 +313,39 @@ def archive_blocked_note(folder: Path) -> None:
         note = previous.read_text(encoding="utf-8") + RETRY_SEPARATOR + note
     rq.write_text(previous, note)
     blocked.unlink()
+
+
+def request_text(title: str, details: tuple[str, ...]) -> str:
+    body = "\n".join(details)
+    return f"# {title}\n\n{body}\n" if body else f"# {title}\n"
+
+
+def init_item(folder: Path, item: rq.Item) -> dict:
+    """Start or resume an item: store its options, and write the request that the agents read.
+
+    Stored options stay until the item ends, so that a queue edit cannot change the
+    stages of an item that is under way. The request text follows the queue, as before.
+    """
+    parsed = item.parsed
+    state = read_state(folder)
+    warning = None
+    if state.options is None:
+        if parsed.problems:
+            raise StateError(f"item {item.id} has a bad option: {'; '.join(parsed.problems)}")
+        state = replace(state, options=parsed.options)
+        write_state(folder, state)
+    elif parsed.problems or state.options != parsed.options:
+        warning = (
+            f"the options of {item.id} in the queue differ from the ones that the item started with."
+            " The item keeps the earlier ones"
+        )
+    rq.write_text(folder / REQUEST_FILE, request_text(item.title, parsed.text))
+    return {"options": state.settings.to_json(), "warning": warning}
+
+
+def with_queue_options(state: ItemState, item: rq.Item) -> ItemState:
+    """The options of an item that has not started come from the queue."""
+    return state if state.options is not None else replace(state, options=item.parsed.options)
 
 
 def request_pause(flag: Path) -> None:
@@ -622,6 +667,9 @@ def render_dry_run(
         return "\n".join(lines + ["Nothing to run: no queued or in-progress items."]) + "\n"
     for item, state in entries:
         lines.append(f"{item.id or '(new)'} [{item.status}] {item.title}")
+        if state.options is None and item.parsed.problems:
+            lines += [f"  error: {problem}" for problem in item.parsed.problems]
+            continue
         lines += [
             _dry_run_line(f"  {stage}", AGENT_BY_STAGE[stage], settings) for stage in remaining_stages(state)
         ]
@@ -791,6 +839,10 @@ def build_parser() -> argparse.ArgumentParser:
     show = commands.add_parser("show", help="print the state as JSON")
     add_folder(show)
 
+    init = commands.add_parser("init", help="store the options of an item, and write its request file")
+    add_folder(init)
+    init.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
+
     dry_run = commands.add_parser("dry-run", help="print the stages and models that a run would use")
     dry_run.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
     dry_run.add_argument("--agents", type=Path, required=True, help="the plugin agents folder")
@@ -833,9 +885,17 @@ def run(args: argparse.Namespace) -> None:
     if args.command == "dry-run":
         items = rq.parse_items(rq.split_lines(rq.read_queue(args.queue)))
         root = _project_root(args.queue)
-        entries = [(item, read_state(root / ITEMS_DIR / (item.id or ""))) for item in rq.pending_items(items)]
+        entries = [
+            (item, with_queue_options(read_state(root / ITEMS_DIR / (item.id or "")), item))
+            for item in rq.pending_items(items)
+        ]
         instructions = ri.read_instructions(root / ri.INSTRUCTIONS_FILE)
         print(render_dry_run(entries, load_agent_settings(args.agents), instructions), end="")
+    elif args.command == "init":
+        item = _items_by_id(args.queue).get(args.folder.name)
+        if item is None:
+            raise StateError(f"no queue item has the id {args.folder.name}")
+        rq.print_json(init_item(args.folder, item))
     elif args.command == "report":
         by_id = _items_by_id(args.queue)
         ids = _split_ids(args.items)

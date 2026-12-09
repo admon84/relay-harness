@@ -4,7 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
 from io import StringIO
 from pathlib import Path
@@ -467,6 +467,86 @@ class FileLockTests(unittest.TestCase):
         self.assertEqual([process.wait(timeout=60) for process in processes], [0] * 8)
         titles = {item.title for item in rq.parse_items(rq.split_lines(rq.read_queue(queue)))}
         self.assertEqual(titles, {f"item {number}" for number in range(8)})
+
+
+OPTIONS = (
+    "- [ ] Add logging\n"
+    "      relay: profile=quick\n"
+    "      Log the row count.\n"
+    "- [x] Old item  <!-- id: 2026-11-01-old -->\n"
+    "      relay: removed=key\n"
+)
+
+
+class OptionTests(unittest.TestCase):
+    def test_the_item_json_separates_the_options_from_the_details(self):
+        data = items_of(OPTIONS)[0].to_json()
+
+        self.assertEqual(data["details"], "Log the row count.")
+        self.assertEqual(data["options"], {"profile": "quick"})
+        self.assertNotIn("option_problems", data)
+
+    def test_done_items_are_not_tested(self):
+        self.assertEqual(rq.queue_problems(OPTIONS), [])
+
+    def test_a_bad_option_names_its_line_and_item(self):
+        problems = rq.queue_problems("- [ ] Add logging\n      relay: profile=quik\n")
+
+        self.assertEqual(len(problems), 1)
+        self.assertIn("line 1 (Add logging): profile is one of", problems[0])
+
+    def test_an_option_line_cut_off_from_its_item_is_a_problem(self):
+        for text in ("- [ ] A\n\n      relay: pause=after\n", "- [ ] A\n\nrelay: pause=after\n"):
+            with self.subTest(text=text):
+                self.assertIn("line 3: this `relay:` line belongs to no item", rq.queue_problems(text)[0])
+
+    def test_a_note_that_starts_with_relay_stays_a_note(self):
+        self.assertEqual(rq.queue_problems("Relay: items run from top to bottom.\n- [ ] A\n"), [])
+
+    def test_add_keeps_option_lines_as_details(self):
+        text = rq.add_item("", "Add logging\nrelay: profile=quick\nLog the row count.")
+
+        self.assertEqual(items_of(text)[0].parsed.options.profile, "quick")
+
+    def test_add_rejects_a_bad_option(self):
+        with self.assertRaisesRegex(rq.QueueError, "queue did not change"):
+            rq.add_item("", "Add logging\nrelay: profile=quik")
+
+    def test_add_rejects_an_option_line_as_the_title(self):
+        with self.assertRaisesRegex(rq.QueueError, "title"):
+            rq.add_item("", "relay: profile=quick\nAdd logging")
+
+
+class OptionCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.path = Path(self.dir.name) / "QUEUE.md"
+
+    def call(self, text, *args):
+        self.path.write_text(text, encoding="utf-8")
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = rq.main(["--file", str(self.path), *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_validate_accepts_a_good_queue(self):
+        code, out, _ = self.call(OPTIONS, "validate")
+
+        self.assertEqual((code, json.loads(out)), (0, {"valid": True}))
+
+    def test_validate_names_every_bad_item(self):
+        code, _, err = self.call("- [ ] A\n      relay: x=1\n- [ ] B\n      relay: pause=no\n", "validate")
+
+        self.assertEqual(code, 1)
+        self.assertIn("(A)", err)
+        self.assertIn("(B)", err)
+
+    def test_next_rejects_a_bad_option(self):
+        code, out, err = self.call("- [ ] A\n      relay: profile=quik\n", "next")
+
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("profile is one of", err)
 
 
 if __name__ == "__main__":

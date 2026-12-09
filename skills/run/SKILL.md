@@ -77,16 +77,17 @@ From here on, every way to end the run includes `STATE unlock --owner ${CLAUDE_S
    - Then repeat the `git status` command of step 2. If it prints anything, stop and tell the user that the `Before run` step left those changes.
 6. Run `WORKTREE branch`. If the user gave `--branch`, add `--target NAME`. It chooses the branch that collects the items, and switches to it. It prints the `branch` and the `run_id`. If it exits with an error, run `STATE unlock --owner ${CLAUDE_SESSION_ID}`, show the error, and stop.
 7. `<branch>` is the `branch` that it printed, and `<run id>` is its `run_id`.
-8. Run `QUEUE assign`. If the user gave `--max`, add `--max N`. It gives each item of the run an id, and prints the items in run order. If the list is empty, there is nothing to run. Go to the last paragraph of Step 3.
-9. Run `SCHEDULE init --items <ids, comma-separated>`. If the user gave `--parallel`, add `--parallel N`. If the user gave `--budget`, add `--budget USD`. If it exits with an error, run `STATE unlock --owner ${CLAUDE_SESSION_ID}`, show the error, and stop.
-10. If `needs_schedule` is true, start `relay:scheduler` in the foreground with these two lines and nothing else:
+8. Run `QUEUE validate`. It tests the options of each item to run. If it exits with an error, run `STATE unlock --owner ${CLAUDE_SESSION_ID}`, show the error, and stop.
+9. Run `QUEUE assign`. If the user gave `--max`, add `--max N`. It gives each item of the run an id, and prints the items in run order. If the list is empty, there is nothing to run. Go to the last paragraph of Step 3.
+10. Run `SCHEDULE init --items <ids, comma-separated>`. If the user gave `--parallel`, add `--parallel N`. If the user gave `--budget`, add `--budget USD`. If it exits with an error, run `STATE unlock --owner ${CLAUDE_SESSION_ID}`, show the error, and stop.
+11. If `needs_schedule` is true, start `relay:scheduler` in the foreground with these two lines and nothing else:
 
 ```
 Run folder: <run_folder from init>
 Items: <ids, comma-separated>
 ```
 
-11. Whether or not the scheduler succeeded, run `SCHEDULE check`. If `valid` is false, the run goes one item at a time. Keep the `problems` for your final message.
+12. Whether or not the scheduler succeeded, run `SCHEDULE check`. If `valid` is false, the run goes one item at a time. Keep the `problems` for your final message.
 
 ## Step 2: The action loop
 
@@ -99,7 +100,7 @@ Repeat these steps until the status is `done`.
    - `done`: go to Step 3.
 2. If a message tells you that an agent ended, go to "An agent ended".
 
-Keep the `begun`, `landed`, `active`, `busy`, and `held` lists of the last `SCHEDULE next` result, and its `begin_blocked` and `brake` texts. You need them later. The result also gives `limit`, the number of items that can run at the same time now. A brake lowers it when the usage of your account is high.
+Keep the `begun`, `landed`, `active`, `busy`, and `held` lists of the last `SCHEDULE next` result, and its `begin_blocked`, `brake`, `paused_by`, and `options_error` values. You need them later. The result also gives `limit`, the number of items that can run at the same time now. A brake lowers it when the usage of your account is high.
 
 ### Actions
 
@@ -118,7 +119,7 @@ Keep the `begun`, `landed`, `active`, `busy`, and `held` lists of the last `SCHE
 1. Run `QUEUE start <line>`. It prints the item as JSON, with its `id` and `details`. For an item that is already in progress, it changes nothing.
 2. Run `SCHEDULE begin <id>`.
 3. If the `status` of the action was `queued` and `<folder>` already exists, the user retried a blocked item. Run `STATE retry <folder>`.
-4. Write the item text to `<folder>/00-request.md`. If the file exists, replace it. The content is `# <title>`, a blank line, then the details.
+4. Run `STATE init <folder>`. It stores the options of the item and writes `<folder>/00-request.md`. If it prints a `warning` that is not `null`, keep it for the final message. If it exits with an error, go to "Block the item" with the error as the reason.
 5. Run `WORKTREE create <id> --run-id <run id> --run-branch <branch>`. If the outcome is `lost`, go to "Block the item". The reason is that the code of the item is built but its worktree is gone. A retry builds the code again. If it exits with an error, go to "Stop the run".
 
 ### Start a stage
@@ -248,7 +249,7 @@ If `begun` is not empty:
 7. If the instructions have `After run` and the user did not give `--stop-after`, run that step. A paused run and a run with blocked items run it too. With `--stop-after`, items are not complete.
 8. Run `STATE unlock --owner ${CLAUDE_SESSION_ID}`.
 9. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. Name the items with quality debt, give the number of prompt proposals, and say that `/relay:proposals` shows the open ones. If the run paused, say so, and say that `/relay:run` continues with the next item. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed. Give each worktree error that you kept.
-10. If `held` is not empty, name each held item with its reason. Say that they stay queued. If the run went one item at a time because the schedule was not usable, say why. If `begin_blocked` is not `null`, say that the budget stopped new items, and give its text. If `brake` is not `null`, say that the usage of the account lowered the limit, and give its text.
+10. If `held` is not empty, name each held item with its reason. Say that they stay queued. If the run went one item at a time because the schedule was not usable, say why. If `begin_blocked` is not `null`, say that the budget stopped new items, and give its text. If `brake` is not `null`, say that the usage of the account lowered the limit, and give its text. If `paused_by` is not `null`, say that the run paused after that item, because it has `pause=after`. If `options_error` is not `null`, say that the run stopped before its item, and give its reason. Give each `STATE init` warning that you kept.
 11. If the instructions have `After run`, also say what happened to that step: done, failed with its reason, or skipped because of `--stop-after`. A failed step does not change the item commits. If the step ran, give the current branch from `git branch --show-current`.
 
 If `begun` is empty, run `STATE unlock --owner ${CLAUDE_SESSION_ID}`, say that the queue has nothing to run, and do not run the `After run` step.
