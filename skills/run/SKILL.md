@@ -1,6 +1,6 @@
 ---
 name: run
-description: Process the Relay queue. Each queued item goes through brief, plan, implementation, review, quality review, a manual test guide, and a retro, with a fresh agent for each stage. Items that touch different files run at the same time.
+description: Process the Relay queue. Each queued item goes through brief, plan, implementation, review, quality review, a manual test guide, and a retro, with a fresh agent for each stage, or through the shorter stages of its profile. Items that touch different files run at the same time.
 argument-hint: "[--max N] [--parallel N] [--budget USD] [--branch NAME] [--dry-run] [--stop-after brief|plan|impl]"
 disable-model-invocation: true
 model: sonnet
@@ -120,11 +120,11 @@ Keep the `begun`, `landed`, `active`, `busy`, and `held` lists of the last `SCHE
 2. Run `SCHEDULE begin <id>`.
 3. If the `status` of the action was `queued` and `<folder>` already exists, the user retried a blocked item. Run `STATE retry <folder>`.
 4. Run `STATE init <folder>`. It stores the options of the item and writes `<folder>/00-request.md`. If it prints a `warning` that is not `null`, keep it for the final message. If it exits with an error, go to "Block the item" with the error as the reason.
-5. Run `WORKTREE create <id> --run-id <run id> --run-branch <branch>`. If the outcome is `lost`, go to "Block the item". The reason is that the code of the item is built but its worktree is gone. A retry builds the code again. If it exits with an error, go to "Stop the run".
+5. Run `WORKTREE create <id> --run-id <run id> --run-branch <branch>`. If the outcome is `lost`, go to "Block the item". The reason is that the code of the item is built but its worktree is gone. A retry builds the code again. If the outcome is `no-target`, go to "Block the item" with its `reason`. If it exits with an error, go to "Stop the run".
 
 ### Start a stage
 
-1. Run `WORKTREE create <id> --run-id <run id> --run-branch <branch>`. It moves a worktree that holds no work of its own to the tip of the run branch. Keep `path` (the work folder) and `base`. If the outcome is `lost`, go to "Block the item". If it exits with an error, go to "Stop the run".
+1. Run `WORKTREE create <id> --run-id <run id> --run-branch <branch>`. It moves a worktree that holds no work of its own to the tip of the run branch. Keep `path` (the work folder) and `base`. For a review item, keep `target` and `review_base` too. If the outcome is `lost` or `no-target`, go to "Block the item". If it exits with an error, go to "Stop the run".
 2. Start the agent from the table below, in the background. Use the description `<id> <stage>`.
 3. Run `SCHEDULE busy <id> <stage> --agent <agent id>`. The agent id is the `agentId` that the Agent tool returned. If the Agent tool did not start the agent, go to "Block the item".
 
@@ -139,6 +139,7 @@ Keep the `begun`, `landed`, `active`, `busy`, and `held` lists of the last `SCHE
 | `refactor` | `relay:implementer`, with one more prompt line, `Refactor round: <n>` |
 | `test_guide` | `relay:test-guide-writer` |
 | `retro` | `relay:retro-writer` |
+| `branch_review` | `relay:branch-reviewer`, with two more prompt lines, `Target branch: <target>` and `Review base: <review_base>` |
 
 The prompt for every stage agent is `Item folder: <absolute path of the item folder>`, then these two lines, and nothing else:
 
@@ -147,8 +148,9 @@ Work folder: <path>
 Base commit: <base>
 ```
 
-The exceptions are the fix and refactor round lines above, and these two:
+The exceptions are the lines of the table above, and these:
 
+- If the action has a `profile` of `quick`, add the line `Profile: quick`.
 - For the `brief` and `plan` stages, add one line `Other item folder: <absolute path>` for each other id in `active`. The agent reads those items to avoid a conflict and a double decision.
 - For a second run of the reviewer, add the `Evidence:` line that "An agent ended" describes. `<n>` is the number of rounds so far plus one: `fix_rounds` for a fix round, `refactor_rounds` for a refactor round. Read it from `STATE show <folder>`.
 
@@ -167,7 +169,7 @@ A message tells you that a background agent ended. It names the agent. The name 
 
 | Stage | Last line of the report | Command |
 |---|---|---|
-| `brief`, `plan`, `impl`, `test_guide`, `retro` | `STATUS: done` | `STATE done <folder> <stage>` |
+| `brief`, `plan`, `impl`, `test_guide`, `retro`, `branch_review` | `STATUS: done` | `STATE done <folder> <stage>` |
 | `review` | `STATUS: pass` or `STATUS: fail - ...` | `STATE review <folder> pass` or `fail` |
 | `fix` | `STATUS: done` | `STATE fix <folder>` |
 | `quality` | `STATUS: pass`, `STATUS: fail - ...`, or `STATUS: regressed - ...` | `STATE quality <folder> pass`, `fail`, or `regressed` |
@@ -200,7 +202,7 @@ The item did not fit the run branch.
 2. Run `STATE integration <folder> <failure>`.
 3. Run `STATE next <folder>`. If the stage is `blocked`, go to "Block the item" with its reason.
 4. Run `WORKTREE save <id> --wip`, then `WORKTREE remove <id>`. If one of them fails, go to "Block the item" with the error as the reason.
-5. The next `SCHEDULE next` gives the plan stage. Its worktree starts from the tip of the run branch.
+5. The next `SCHEDULE next` gives the first stage that the item must do again, which is `plan`, or `impl` for a quick item. Its worktree starts from the tip of the run branch.
 
 ### Block the item
 
@@ -245,10 +247,10 @@ If `begun` is not empty:
 3. Run `SCHEDULE notes --out .relay/runs/<run id>/RUN-REPORT.md`, then `SCHEDULE outcome`. The first adds the limit, the cost, and the held items to the report. The second writes `outcome.json` with the time of each stage.
 4. Run `git add .relay QUEUE.md`, then `git commit` with the message `Add run report`.
 5. Run `relay-script proposals import`. It adds the proposals of this repository to the list that all repositories share. If it fails, show its error in your final message and continue. The report stays as it is.
-6. If `RUN-REPORT.md` has a `Quality debt` or `Process proposals` section, read it. Read it now, because the next step can switch to a branch that does not have the report.
+6. If `RUN-REPORT.md` has a `Quality debt`, `Not reviewed`, `Branch reviews`, or `Process proposals` section, read it. Read it now, because the next step can switch to a branch that does not have the report.
 7. If the instructions have `After run` and the user did not give `--stop-after`, run that step. A paused run and a run with blocked items run it too. With `--stop-after`, items are not complete.
 8. Run `STATE unlock --owner ${CLAUDE_SESSION_ID}`.
-9. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. Name the items with quality debt, give the number of prompt proposals, and say that `/relay:proposals` shows the open ones. If the run paused, say so, and say that `/relay:run` continues with the next item. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed. Give each worktree error that you kept.
+9. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. Name the items with quality debt, the quick items that no agent reviewed, and the findings file of each branch review, give the number of prompt proposals, and say that `/relay:proposals` shows the open ones. If the run paused, say so, and say that `/relay:run` continues with the next item. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed. Give each worktree error that you kept.
 10. If `held` is not empty, name each held item with its reason. Say that they stay queued. If the run went one item at a time because the schedule was not usable, say why. If `begin_blocked` is not `null`, say that the budget stopped new items, and give its text. If `brake` is not `null`, say that the usage of the account lowered the limit, and give its text. If `paused_by` is not `null`, say that the run paused after that item, because it has `pause=after`. If `options_error` is not `null`, say that the run stopped before its item, and give its reason. Give each `STATE init` warning that you kept.
 11. If the instructions have `After run`, also say what happened to that step: done, failed with its reason, or skipped because of `--stop-after`. A failed step does not change the item commits. If the step ran, give the current branch from `git branch --show-current`.
 

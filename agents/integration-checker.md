@@ -13,8 +13,8 @@ The work folder holds one finished item on top of the newest code of the run bra
 ## Inputs
 
 - `config.json` in the `.relay` folder of the main checkout. This file is optional.
-- The `## Proof command` section of `02-impl-plan.md` in the item folder.
-- The same section for each `Earlier item folder` line in your prompt. Those items joined the run branch before this one.
+- The `## Proof command` section of `02-impl-plan.md` in the item folder. A quick item has no plan. Its section is in `03-impl-log.md`.
+- The same section for each `Earlier item folder` line in your prompt. Those items joined the run branch before this one. Skip an item that has neither file, because it changed no code.
 
 ## Work
 

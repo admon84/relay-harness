@@ -30,7 +30,7 @@ MIN_PARALLEL = 1
 MAX_PARALLEL = 5
 RUNS_DIR = rs.RUNS_DIR
 SCHEDULE_FILE = "schedule.json"
-SCOPE_FILE = "scope.json"
+SCOPE_FILE = rs.SCOPE_FILE
 OUTCOME_FILE = "outcome.json"
 # Only one retro writes `.relay/lessons.md` at a time.
 SERIAL_STAGES = ("retro",)
@@ -361,14 +361,14 @@ def plan_next(
             elif reason := _impl_wait_reason(item, ahead):
                 wait(item, reason)
             else:
-                actions.append({"action": "stage", "id": item.id, "stage": step.stage})
+                actions.append(_stage_action(item, step.stage))
         elif step.stage in SERIAL_STAGES:
             if step.stage in busy_stages or any(action.get("stage") == step.stage for action in actions):
                 wait(item, f"only one {step.stage} runs at a time")
             else:
-                actions.append({"action": "stage", "id": item.id, "stage": step.stage})
+                actions.append(_stage_action(item, step.stage))
         else:
-            actions.append({"action": "stage", "id": item.id, "stage": step.stage})
+            actions.append(_stage_action(item, step.stage))
 
     if any(action["action"] == "integrate" for action in actions):
         # An integration check runs in the background. A commit of the run branch in that time would
@@ -403,11 +403,21 @@ def plan_next(
     return Plan("stuck" if active else "done", **facts)
 
 
+def _stage_action(item: RunItem, stage: str) -> dict:
+    action = {"action": "stage", "id": item.id, "stage": stage}
+    if item.options.profile != "full":
+        action["profile"] = item.options.profile  # the prompt of the agent names it
+    return action
+
+
 def _impl_wait_reason(item: RunItem, ahead: list[RunItem]) -> str | None:
     """The code of an item must not be written while an earlier item may change the same files."""
     for other in ahead:
+        if other.scope == ():
+            continue  # a review item changes no code
         if item.scope is None:
-            return f"the scope of its plan is not usable, so it waits for {other.id}"
+            why = "it is a quick item" if item.options.profile == "quick" else "the scope of its plan is not usable"
+            return f"{why}, so it waits for {other.id}"
         if other.scope is None:
             return f"the scope of {other.id} is not known yet"
         shared = overlap(item.scope, other.scope)
@@ -494,7 +504,7 @@ def landed(items: list[RunItem], run: RunState, item_id: str) -> RunState:
         if item.id == item_id or item.id not in run.begun or item.mark != "~" or item.id in run.busy:
             continue
         planned = "plan" in item.state.completed and "impl" not in item.state.completed
-        if planned and (item.scope is None or done.scope is None or overlap(item.scope, done.scope)):
+        if planned and done.scope != () and (item.scope is None or done.scope is None or overlap(item.scope, done.scope)):
             stale = with_member(stale, item.id)
     return replace(run, stale=stale, landed=with_member(run.landed, item_id))
 
@@ -609,6 +619,17 @@ def read_rules(root: Path, run_id: str, run: RunState) -> dict[str, Rule]:
     return rules
 
 
+def _read_scope(folder: Path, mark: str, state: rs.ItemState) -> tuple[str, ...] | None:
+    """The files that an item changes. None while nothing says, and empty for an item that changes none."""
+    profile = state.settings.profile
+    if profile == "review":
+        return ()
+    # A quick item has no plan. `land` writes its scope from the files that it changed.
+    known = mark == "x" if profile == "quick" else "plan" in state.completed
+    text = _read_optional(folder / SCOPE_FILE) if known else None
+    return parse_scope(text) if text is not None else None
+
+
 def read_items(root: Path, run: RunState) -> list[RunItem]:
     """Join the queue, the item states, and the scopes of the plans that exist."""
     entries = rq.parse_items(rq.split_lines(rq.read_queue(root / rq.DEFAULT_QUEUE_FILE)))
@@ -623,8 +644,7 @@ def read_items(root: Path, run: RunState) -> list[RunItem]:
         stored = rs.read_state(folder)
         problem = "; ".join(entry.parsed.problems) if stored.options is None and entry.parsed.problems else None
         state = rs.with_queue_options(stored, entry)
-        scope_text = _read_optional(folder / SCOPE_FILE) if "plan" in state.completed else None
-        scope = parse_scope(scope_text) if scope_text is not None else None
+        scope = _read_scope(folder, entry.mark, state)
         result.append(RunItem(name, entry.line, entry.title, entry.mark, state, scope, name in halts, problem))
     return result
 

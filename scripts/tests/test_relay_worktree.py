@@ -12,6 +12,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import relay_options as ro  # noqa: E402
+import relay_state as rs  # noqa: E402
 import relay_worktree as wt  # noqa: E402
 
 RUN_BRANCH = "relay/run-2026-12-08-1"
@@ -440,6 +442,67 @@ class CommandLineTests(RepositoryTest):
     def test_rejects_an_id_that_is_a_path(self):
         with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
             wt.main(["remove", "../x"])
+
+
+class ProfileTests(RepositoryTest):
+    def set_options(self, **options):
+        folder = self.root / rs.ITEMS_DIR / ITEM
+        rs.write_state(folder, rs.ItemState(options=ro.Options(tuple(options.items()))))
+
+    def create(self):
+        return wt.create(self.root, ITEM, RUN_ID, RUN_BRANCH)
+
+    def test_a_review_item_gets_the_full_name_of_its_target_and_the_merge_base(self):
+        base = self.git("rev-parse", "main")
+        self.git("branch", "other", "main")
+        self.set_options(profile="review", target="other")
+
+        result = self.create()
+
+        self.assertEqual((result["target"], result["review_base"]), ("refs/heads/other", base))
+
+    def test_a_review_item_can_read_a_remote_branch(self):
+        self.git("update-ref", "refs/remotes/origin/theirs", "main")
+        self.set_options(profile="review", target="origin/theirs")
+
+        self.assertEqual(self.create()["target"], "refs/remotes/origin/theirs")
+
+    def test_a_target_that_is_not_a_branch_is_reported_and_makes_no_worktree(self):
+        for target in ("missing", "main~0"):
+            with self.subTest(target=target):
+                self.set_options(profile="review", target=target)
+
+                result = self.create()
+
+                self.assertEqual(result["outcome"], "no-target")
+                self.assertIn(target, result["reason"])
+                self.assertFalse(wt.worktree_path(self.root, ITEM).exists())
+
+    def test_an_item_without_code_needs_no_check_after_the_run_branch_moved(self):
+        self.start_item()
+        self.write("app.txt", "two\n")
+        self.git("commit", "-q", "-m", "Another change", "--", "app.txt")
+
+        self.assertEqual(wt.prepare(self.root, ITEM, RUN_BRANCH), {"outcome": "ready", "needs_check": False})
+
+    def test_a_quick_item_records_the_files_that_it_changed(self):
+        self.set_options(profile="quick")
+        path = self.start_item()
+        self.write("new.txt", "work\n", path)
+
+        self.land()
+
+        scope = self.root / rs.ITEMS_DIR / ITEM / rs.SCOPE_FILE
+        self.assertEqual(json.loads(scope.read_text(encoding="utf-8")), {"files": ["new.txt"]})
+        self.assertIn(f".relay/items/{ITEM}/{rs.SCOPE_FILE}", self.changed_in_head())
+
+    def test_a_full_item_keeps_the_scope_of_its_plan(self):
+        path = self.start_item()
+        self.write("new.txt", "work\n", path)
+
+        self.land()
+
+        self.assertFalse((self.root / rs.ITEMS_DIR / ITEM / rs.SCOPE_FILE).exists())
 
 
 if __name__ == "__main__":

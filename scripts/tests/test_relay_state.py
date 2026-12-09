@@ -238,7 +238,7 @@ class IntegrationFailureTests(unittest.TestCase):
 
     def test_a_blocked_integration_keeps_the_stages_that_ran_in_the_timeline(self):
         state = replace(FINISHED, integration_failures=("conflict", "conflict"))
-        self.assertEqual([entry["stage"] for entry in hs.stage_timeline(state)], list(hs.STAGES))
+        self.assertEqual([entry["stage"] for entry in hs.stage_timeline(state)], list(ro.PROFILES["full"]))
 
     def test_only_a_finished_item_can_fail_integration(self):
         with self.assertRaises(hs.StateError):
@@ -345,7 +345,7 @@ class ReplanTests(unittest.TestCase):
 
 class RemainingStagesTests(unittest.TestCase):
     def test_fresh_item_has_every_stage(self):
-        self.assertEqual(hs.remaining_stages(hs.ItemState()), list(hs.STAGES))
+        self.assertEqual(hs.remaining_stages(hs.ItemState()), list(ro.PROFILES["full"]))
 
     def test_passed_reviews_are_not_remaining(self):
         self.assertEqual(hs.remaining_stages(AFTER_REVIEW), ["quality", "test_guide", "retro"])
@@ -1044,6 +1044,96 @@ class DryRunOptionTests(unittest.TestCase):
 
         self.assertIn("error: profile is one of", text)
         self.assertNotIn("brief-writer", text)
+
+
+QUICK = ro.Options((("profile", "quick"),))
+REVIEW_ITEM = ro.Options((("profile", "review"), ("target", "feature/x")))
+
+
+def stages_of(state):
+    return [entry["stage"] for entry in hs.stage_timeline(state)]
+
+
+class ProfileTests(unittest.TestCase):
+    def test_a_quick_item_goes_from_the_code_to_the_test_guide(self):
+        state = hs.ItemState(options=QUICK)
+        for expected in ("impl", "test_guide"):
+            self.assertEqual(stage_of(state), expected)
+            state = hs.mark_done(state, expected)
+        self.assertEqual(stage_of(state), "finish")
+
+    def test_a_review_item_has_one_stage(self):
+        state = hs.ItemState(options=REVIEW_ITEM)
+
+        self.assertEqual(stage_of(state), "branch_review")
+        self.assertEqual(stage_of(hs.mark_done(state, "branch_review")), "finish")
+
+    def test_the_timeline_and_the_dry_run_follow_the_profile(self):
+        self.assertEqual(stages_of(hs.ItemState(options=QUICK)), ["impl", "test_guide"])
+        self.assertEqual(stages_of(hs.ItemState(options=REVIEW_ITEM)), ["branch_review"])
+        self.assertEqual(hs.remaining_stages(hs.ItemState(options=QUICK)), ["impl", "test_guide"])
+
+    def test_stop_after_brief_or_plan_stops_a_quick_item_before_its_code(self):
+        for stop_after in ("brief", "plan"):
+            with self.subTest(stop_after=stop_after):
+                step = hs.next_step(hs.ItemState(options=QUICK), stop_after)
+                self.assertEqual((step.stage, step.reason), ("stop", "stopped before impl"))
+
+    def test_stop_after_impl_stops_a_quick_item_after_its_code(self):
+        state = hs.ItemState(completed=("impl",), options=QUICK)
+
+        self.assertEqual(stage_of(hs.ItemState(options=QUICK), "impl"), "impl")
+        self.assertEqual(hs.next_step(state, "impl").reason, "stopped after impl")
+
+    def test_stop_after_does_not_stop_a_branch_review(self):
+        self.assertEqual(stage_of(hs.ItemState(options=REVIEW_ITEM), "brief"), "branch_review")
+
+    def test_a_finished_item_still_stops_for_stop_after(self):
+        self.assertEqual(stage_of(FINISHED, "impl"), "stop")
+
+    def test_a_quick_item_that_did_not_fit_starts_over_at_its_code(self):
+        state = hs.ItemState(completed=("impl", "test_guide"), options=QUICK)
+
+        again = hs.record_integration_failure(state, "conflict")
+
+        self.assertEqual((again.completed, stage_of(again)), ((), "impl"))
+
+    def test_status_shows_the_profile_of_an_item_that_has_not_started(self):
+        with tempfile.TemporaryDirectory() as temp:
+            queue = Path(temp) / "QUEUE.md"
+            queue.write_text("- [ ] A  <!-- id: a -->\n      relay: profile=quick\n", encoding="utf-8")
+
+            (item,) = hs.queue_status(queue, ["a"], None)["items"]
+
+        self.assertEqual([entry["stage"] for entry in item["stages"]], ["impl", "test_guide"])
+
+    def test_a_review_item_commits_under_its_title_without_a_warning(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / hs.REQUEST_FILE).write_text("# Review the export fix\n", encoding="utf-8")
+            hs.write_state(folder, hs.ItemState(options=REVIEW_ITEM))
+
+            self.assertEqual(hs.commit_message(folder), ("Review the export fix\n", None))
+
+
+class ProfileReportTests(unittest.TestCase):
+    def test_the_report_names_unreviewed_items_and_branch_findings(self):
+        rows = [
+            hs.ReportRow("a", "Add logging", "done", commit="abc", profile="quick"),
+            hs.ReportRow("b", "Review a branch", "done", profile="review", has_branch_review=True),
+        ]
+
+        report = hs.render_report("r1", "relay/run-r1", rows)
+
+        self.assertIn("## Not reviewed", report)
+        self.assertIn("- a: Add logging", report)
+        self.assertIn("- b: `.relay/items/b/08-branch-review.md`", report)
+
+    def test_a_report_of_full_items_has_neither_section(self):
+        report = hs.render_report("r1", "relay/run-r1", [hs.ReportRow("a", "A", "done", commit="abc")])
+
+        self.assertNotIn("## Not reviewed", report)
+        self.assertNotIn("## Branch reviews", report)
 
 
 if __name__ == "__main__":
