@@ -222,15 +222,37 @@ def _follow_tip(path: Path, record: Record, tip: str) -> Record:
     return moved
 
 
+def _review_refs(root: Path, target: str, tip: str) -> dict:
+    """The full name of the branch that a review item reads, and its merge base with the run branch.
+
+    A full name cannot be mistaken for a tag. A `reason` says why there is nothing to review.
+    """
+    for ref in (f"refs/heads/{target}", f"refs/remotes/{target}"):
+        # `show-ref --verify` takes an exact name, so `main~1` is not a branch.
+        if _git(root, "show-ref", "--verify", "--quiet", ref, allow=(1, 128)).returncode == 0:
+            base = _git(root, "merge-base", ref, tip, allow=(1,)).stdout.strip()
+            if not base:
+                return {"reason": f"the branch {target} has no common commit with the run branch"}
+            return {"target": ref, "review_base": base}
+    return {"reason": f"the target branch {target} does not exist in the repository"}
+
+
 def create(root: Path, item_id: str, run_id: str, run_branch: str) -> dict:
     """Make the worktree of an item, or return the one that an earlier run left.
 
     The outcome is `lost` for an item whose code was built and whose worktree is
-    gone, because a new worktree would not hold that code.
+    gone, because a new worktree would not hold that code. It is `no-target` for a
+    review item whose branch is not there.
     """
     _require_run_branch(run_branch)
     path = worktree_path(root, item_id)
     tip = _commit_id(root, run_branch)
+    review = {}
+    options = rs.read_state(root / rs.ITEMS_DIR / item_id).settings
+    if options.profile == "review":
+        review = _review_refs(root, options.target, tip)
+        if "reason" in review:
+            return {"outcome": "no-target", **review}
     if path not in _registered_worktrees(root):
         if "impl" in rs.read_state(root / rs.ITEMS_DIR / item_id).completed:
             return {"outcome": "lost"}
@@ -245,7 +267,7 @@ def create(root: Path, item_id: str, run_id: str, run_branch: str) -> dict:
         _copy_included(root, path)
         _run_setup(root, path)
         _write_record(path, replace(record, ready=True))
-    return {"outcome": "ready", "path": str(path), "branch": branch, "base": record.base}
+    return {"outcome": "ready", "path": str(path), "branch": branch, "base": record.base, **review}
 
 
 def _commit_all(root: Path, path: Path, item_id: str, wip: bool) -> str | None:
@@ -392,8 +414,10 @@ def prepare(root: Path, item_id: str, run_branch: str) -> dict:
     if conflicts:
         _note_conflict(root, item_id, branch, run_branch, conflicts)
         return {"outcome": "conflict", "files": conflicts}
-    moved = record.moved or _code_differs(root, record.base, tip)
-    _write_record(path, replace(record, base=tip, moved=moved, prepared=_commit_id(path, "HEAD")))
+    head = _commit_id(path, "HEAD")
+    # An item without code of its own, such as a branch review, has nothing to test.
+    moved = head != tip and (record.moved or _code_differs(root, record.base, tip))
+    _write_record(path, replace(record, base=tip, moved=moved, prepared=head))
     return {"outcome": "ready", "needs_check": moved}
 
 
@@ -415,6 +439,16 @@ def _undo_squash(root: Path, code: list[str], records: list[str]) -> None:
         _git(root, "--literal-pathspecs", "restore", "--staged", "--", *staged)
 
 
+def _record_quick_scope(root: Path, item_id: str, files: list[str]) -> None:
+    """A quick item has no plan, so the files that it changed stand in for `scope.json`.
+
+    The scheduler then sends an item to plan again only if it names one of them.
+    """
+    folder = root / rs.ITEMS_DIR / item_id
+    if files and rs.read_state(folder).settings.profile == "quick":
+        rq.write_text(folder / rs.SCOPE_FILE, json.dumps({"files": files}) + "\n")
+
+
 def land(root: Path, item_id: str, run_branch: str) -> dict:
     """Mark a prepared item done and squash it into one commit on the run branch, with its records."""
     _require_clean_checkout(root, run_branch)
@@ -431,6 +465,7 @@ def land(root: Path, item_id: str, run_branch: str) -> dict:
         raise WorktreeError(f"item {item_id} changes Relay records: {', '.join(forbidden)}")
     message = _commit_message(root, item_id)
     code = _git_paths(root, "diff", "-z", "--name-only", "--no-renames", tip, branch)
+    _record_quick_scope(root, item_id, code)
     queue = root / rq.DEFAULT_QUEUE_FILE
     rq.update_queue(queue, lambda text: rq.finish_item(text, item_id, "done"))
     records = _record_files(root, item_id)

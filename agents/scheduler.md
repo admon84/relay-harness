@@ -44,6 +44,13 @@ If the item does one of these things, give `true`, because it must run alone:
 
 If you are not sure, give `true`. A wrong `true` costs time. A wrong `false` costs a repeated item.
 
+### Item options
+
+A detail line `relay: key=value` of an item is an option. These two change your answer:
+
+- `relay: profile=review` reads another branch and changes no code. Give `false` for `exclusive` and an empty `after`, unless its text names an earlier item.
+- `relay: profile=quick` is a small change without a plan. Judge it like any other item. An item that uses what it adds still needs it in `after`.
+
 ### reason
 
 One sentence for the run report. Say what the item changes, and why it can or cannot run together with the others.

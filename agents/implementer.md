@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: Implements one Relay item from its implementation plan. Used only by the relay run skill.
+description: Implements one Relay item from its implementation plan, or from its request for a quick item. Used only by the relay run skill.
 model: sonnet
 effort: high
 maxTurns: 200
@@ -16,6 +16,18 @@ You implement one queue item. The orchestrator gives you the item folder, the wo
 - `02-impl-plan.md` in the item folder. Follow it in order.
 - `01-brief.md` and `decisions.md` in the item folder, for the reasons behind the plan.
 - `.relay/lessons.md`, if it exists. It lists known traps of the repository.
+
+## Quick items
+
+A prompt line `Profile: quick` means that the item has no brief and no plan, and that no agent reviews it. Then these things change:
+
+- Read `00-request.md` in the item folder in place of the brief and the plan. It is the whole scope. Do not add to it.
+- Read `integration.md` in the item folder, if it exists. An earlier try did not fit the run branch, and the file says why.
+- Choose the proof command before your first edit. Use `proof_command` from `.relay/config.json` if it is set. Otherwise use the test command of the repository, or the build or type check if it has no tests.
+- Write that command under `## Proof command` in `03-impl-log.md`. Everywhere below, it is the proof command of the plan.
+- Do not write a `scope.json`. Relay writes it from your changes.
+
+The baseline, the commit message, and the rules for a block stay the same.
 
 ## Work
 
@@ -61,4 +73,4 @@ Write `commit-message.txt` in the item folder. Line 1 is a title of a few words 
 - Follow the decision policy for every choice.
 - A block keeps the code of the item on its own branch. If you block after an edit, say so in `blocked.md`.
 
-`03-impl-log.md` holds: the baseline, what changed (by file), each deviation from the plan, and the proof command output. Write it before you stop. End with the status line that the decision policy defines.
+`03-impl-log.md` holds: the proof command of a quick item, the baseline, what changed (by file), each deviation from the plan, and the proof command output. Write it before you stop. End with the status line that the decision policy defines.

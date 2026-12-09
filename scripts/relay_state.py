@@ -32,10 +32,11 @@ MAX_FIX_ROUNDS = 2
 MAX_INTEGRATION_FAILURES = 2
 INTEGRATION_FAILURES = ("conflict", "check-failed")
 INTEGRATION_CHECK_AGENT = "integration-checker"
+# The stages of each profile, in order, are in `relay_options.PROFILES`.
 PRE_REVIEW_STAGES = ("brief", "plan", "impl")
 POST_REVIEW_STAGES = ("test_guide", "retro")
-STAGES = PRE_REVIEW_STAGES + ("review", "quality") + POST_REVIEW_STAGES
-DONE_STAGES = PRE_REVIEW_STAGES + POST_REVIEW_STAGES
+BRANCH_REVIEW_STAGE = "branch_review"
+DONE_STAGES = PRE_REVIEW_STAGES + POST_REVIEW_STAGES + (BRANCH_REVIEW_STAGE,)
 STOP_AFTER_CHOICES = PRE_REVIEW_STAGES
 AGENT_BY_STAGE = {
     "brief": "brief-writer",
@@ -45,6 +46,7 @@ AGENT_BY_STAGE = {
     "quality": "quality-reviewer",
     "test_guide": "test-guide-writer",
     "retro": "retro-writer",
+    "branch_review": "branch-reviewer",
 }
 HOOK_AGENT = "hook-runner"
 QUALITY_FILE = "05-quality.md"
@@ -52,6 +54,8 @@ MANUAL_TEST_FILE = "06-manual-test.md"
 RETRO_FILE = "07-retro.md"
 REQUEST_FILE = "00-request.md"
 REVIEW_FILE = "04-review.md"
+BRANCH_REVIEW_FILE = "08-branch-review.md"
+SCOPE_FILE = "scope.json"
 MIN_EVIDENCE_CHARS = 3
 COMMIT_MESSAGE_FILE = "commit-message.txt"
 INTEGRATION_FILE = "integration.md"
@@ -166,19 +170,31 @@ def next_step(state: ItemState, stop_after: str | None = None) -> Step:
     if len(state.integration_failures) >= MAX_INTEGRATION_FAILURES:
         failures = ", ".join(state.integration_failures)
         return Step("blocked", f"the item did not fit the run branch twice ({failures}). See integration.md")
-    for stage in PRE_REVIEW_STAGES:
-        if stage not in state.completed:
-            return Step(stage)
-        if stage == stop_after:
-            return Step("stop", f"stopped after {stage}")
-    for spec in LOOPS:
-        loop_step = _loop_step(state.loop(spec), spec)
-        if loop_step:
-            return loop_step
-    for stage in POST_REVIEW_STAGES:
-        if stage not in state.completed:
-            return Step(stage)
+    for stage in state.settings.stages:
+        step = _pending_step(state, stage)
+        if step is None:
+            continue
+        if stop_after and _is_past(step.stage, stop_after):
+            reached = stop_after in state.completed
+            return Step("stop", f"stopped after {stop_after}" if reached else f"stopped before {step.stage}")
+        return step
+    if stop_after and stop_after in state.completed:
+        return Step("stop", f"stopped after {stop_after}")
     return Step("finish")
+
+
+def _pending_step(state: ItemState, stage: str) -> Step | None:
+    """The step that a stage still needs, or None once the stage is over."""
+    if stage in LOOP_BY_STAGE:
+        spec = LOOP_BY_STAGE[stage]
+        return _loop_step(state.loop(spec), spec)
+    return None if stage in state.completed else Step(stage)
+
+
+def _is_past(stage: str, stop_after: str) -> bool:
+    """Whether `--stop-after` keeps this stage from running. A branch review changes no code."""
+    allowed = PRE_REVIEW_STAGES[: PRE_REVIEW_STAGES.index(stop_after) + 1]
+    return stage not in allowed and stage != BRANCH_REVIEW_STAGE
 
 
 def _loop_step(loop: LoopState, spec: LoopSpec) -> Step | None:
@@ -299,7 +315,8 @@ def record_integration_failure(state: ItemState, failure: str) -> ItemState:
     failures = state.integration_failures + (failure,)
     if len(failures) >= MAX_INTEGRATION_FAILURES:
         return replace(state, integration_failures=failures)
-    return ItemState(completed=("brief",), integration_failures=failures, options=state.options)
+    kept = tuple(stage for stage in ("brief",) if stage in state.settings.stages)
+    return ItemState(completed=kept, integration_failures=failures, options=state.options)
 
 
 def archive_blocked_note(folder: Path) -> None:
@@ -467,10 +484,7 @@ def release_run_lock(lock: Path, owner: str | None) -> bool:
 
 def remaining_stages(state: ItemState) -> list[str]:
     """Stages still to run, for a dry run. A failed review adds fix rounds at run time."""
-    remaining = [stage for stage in PRE_REVIEW_STAGES if stage not in state.completed]
-    remaining += [spec.stage for spec in LOOPS if _loop_step(state.loop(spec), spec) is not None]
-    remaining += [stage for stage in POST_REVIEW_STAGES if stage not in state.completed]
-    return remaining
+    return [stage for stage in state.settings.stages if _pending_step(state, stage) is not None]
 
 
 def _stage_entry(stage: str, state: str, **extra: object) -> dict:
@@ -488,10 +502,13 @@ def _loop_history(loop: LoopState, spec: LoopSpec) -> list[dict]:
 
 
 def _history(state: ItemState) -> list[dict]:
-    entries = [_stage_entry(stage, "done") for stage in PRE_REVIEW_STAGES if stage in state.completed]
-    for spec in LOOPS:
-        entries += _loop_history(state.loop(spec), spec)
-    return entries + [_stage_entry(stage, "done") for stage in POST_REVIEW_STAGES if stage in state.completed]
+    entries = []
+    for stage in state.settings.stages:
+        if stage in LOOP_BY_STAGE:
+            entries += _loop_history(state.loop(LOOP_BY_STAGE[stage]), LOOP_BY_STAGE[stage])
+        elif stage in state.completed:
+            entries.append(_stage_entry(stage, "done"))
+    return entries
 
 
 def _assume_success(state: ItemState, stage: str) -> ItemState:
@@ -513,7 +530,8 @@ def stage_timeline(state: ItemState, stop_after: str | None = None) -> list[dict
     step = next_step(state, stop_after)
     if step.stage == "blocked":
         # The last stage that ran is the one that blocked. A failed integration comes after them all.
-        unreachable = STAGES[STAGES.index(entries[-1]["stage"]) + 1 :]
+        stages = state.settings.stages
+        unreachable = stages[stages.index(entries[-1]["stage"]) + 1 :]
         return entries + [_stage_entry(stage, "skipped") for stage in unreachable]
     label = "next"
     while step.stage not in ("finish", "stop"):
@@ -556,7 +574,9 @@ def queue_status(queue_file: Path, ids: list[str], stop_after: str | None) -> di
         "left": len(rq.pending_items(items, frozenset(ids))),
         "max_rounds": MAX_FIX_ROUNDS,
         "items": [
-            item_status(by_id[item_id], read_state(root / ITEMS_DIR / item_id), stop_after)
+            item_status(
+                by_id[item_id], with_queue_options(read_state(root / ITEMS_DIR / item_id), by_id[item_id]), stop_after
+            )
             if item_id in by_id
             # The user can edit the queue during a run, so a lost id is not an error.
             else {"id": item_id, "title": "", "status": "missing", "next": None, "stages": []}
@@ -627,6 +647,8 @@ def commit_message(folder: Path, wip: bool = False) -> tuple[str, str | None]:
     title = request.partition("\n")[0].removeprefix("# ")
     if not title:
         raise StateError(f"{folder} has no {COMMIT_MESSAGE_FILE} and no title in {REQUEST_FILE}")
+    if read_state(folder).settings.profile == "review":
+        return format_commit_message(title, wip), None  # no agent of a review item writes a message
     warning = f"{COMMIT_MESSAGE_FILE} is missing or empty, so the message is the item title"
     return format_commit_message(title, wip), warning
 
@@ -703,6 +725,8 @@ class ReportRow:
     has_manual_test: bool = False
     blocked_note: list[str] = field(default_factory=list)
     proposals: list[str] = field(default_factory=list)
+    profile: str = "full"
+    has_branch_review: bool = False
 
 
 def _count_decisions(folder: Path) -> int:
@@ -751,6 +775,8 @@ def collect_report_row(item: rq.Item, items_dir: Path) -> ReportRow:
         has_manual_test=(folder / MANUAL_TEST_FILE).exists(),
         blocked_note=_read_blocked_note(folder) if outcome == "blocked" else [],
         proposals=read_list_section(folder / RETRO_FILE, PROPOSALS_HEADING),
+        profile=state.settings.profile,
+        has_branch_review=(folder / BRANCH_REVIEW_FILE).exists(),
     )
 
 
@@ -777,6 +803,15 @@ def render_report(run_id: str, branch: str, rows: list[ReportRow], paused: bool 
         lines += ["", "## Quality debt", ""]
         lines += ["These items are committed with open quality findings. The last round of each file lists them.", ""]
         lines += [f"- {row.id}: `.relay/items/{row.id}/{QUALITY_FILE}`" for row in debt]
+    unreviewed = [row for row in rows if row.profile == "quick" and row.commit]
+    if unreviewed:
+        lines += ["", "## Not reviewed", ""]
+        lines += ["No agent reviewed these quick items. Read or test each change yourself.", ""]
+        lines += [f"- {row.id}: {row.title}" for row in unreviewed]
+    findings = [row for row in rows if row.has_branch_review]
+    if findings:
+        lines += ["", "## Branch reviews", ""]
+        lines += [f"- {row.id}: `.relay/items/{row.id}/{BRANCH_REVIEW_FILE}`" for row in findings]
     for row in rows:
         if row.outcome == "blocked":
             lines += ["", f"## Blocked: {row.id}", ""]

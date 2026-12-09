@@ -196,6 +196,15 @@ describe('layout', () => {
     ])
   })
 
+  test('a quick item shows one mark for each stage of its profile', () => {
+    const quick = item('in_progress', {
+      next: { stage: 'impl', reason: null },
+      stages: [stage('impl', 'next', { agent: 'implementer' }), stage('test_guide', 'planned')],
+    })
+
+    expect(rowsOf(running, status([quick]))[1]).toBe('stage   ●○           next: impl')
+  })
+
   test('labels are dim, and values are not', () => {
     for (const [label, value] of toView(running, status([item('in_progress')]), null, 0).rows.slice(1)) {
       expect(label?.isDim).toBe(true)

@@ -854,5 +854,95 @@ class QueueOptionTests(unittest.TestCase):
         self.assertEqual((item.options.pauses, item.problem), (False, None))
 
 
+def profiled(name, profile, completed=(), mark="~", scope=None):
+    options = {"profile": profile, "target": "other"} if profile == "review" else {"profile": profile}
+    state = rs.ItemState(completed=completed, options=ro.Options(tuple(options.items())))
+    return sc.RunItem(name, line=1, title=name.upper(), mark=mark, state=state, scope=scope)
+
+
+class ProfileScheduleTests(unittest.TestCase):
+    def test_a_stage_action_names_a_profile_that_is_not_full(self):
+        result = plan([profiled("a", "quick")], make_run("a", begun="a"))
+
+        self.assertEqual(result.actions, [{"action": "stage", "id": "a", "stage": "impl", "profile": "quick"}])
+
+    def test_a_quick_item_waits_for_an_earlier_item_to_leave(self):
+        items = [entry("a", rs.ItemState(completed=PLANNED), scope=("a.py",)), profiled("b", "quick")]
+
+        result = plan(items, make_run("ab", begun="ab"))
+
+        self.assertEqual(kinds(result), [("stage", "a")])
+        self.assertEqual(result.waiting, [{"id": "b", "reason": "it is a quick item, so it waits for a"}])
+
+    def test_a_later_item_waits_for_an_earlier_quick_item(self):
+        items = [profiled("a", "quick"), entry("b", rs.ItemState(completed=PLANNED), scope=("b.py",))]
+
+        result = plan(items, make_run("ab", begun="ab"))
+
+        self.assertEqual(kinds(result), [("stage", "a")])
+        self.assertEqual(result.waiting, [{"id": "b", "reason": "the scope of a is not known yet"}])
+
+    def test_the_early_stages_of_other_items_run_beside_a_quick_item(self):
+        items = [profiled("a", "quick"), entry("b")]
+
+        result = plan(items, make_run("ab", begun="ab"))
+
+        self.assertEqual(kinds(result), [("stage", "a"), ("stage", "b")])
+
+    def test_no_item_waits_for_a_review_item(self):
+        items = [
+            profiled("a", "review", scope=()),
+            entry("b", rs.ItemState(completed=PLANNED), scope=("b.py",)),
+            profiled("c", "quick"),
+        ]
+
+        result = plan(items, make_run("abc", begun="ab"))
+
+        self.assertEqual(kinds(result)[:2], [("stage", "a"), ("stage", "b")])
+
+    def test_a_landed_review_item_makes_no_plan_old(self):
+        items = [profiled("a", "review", mark="x", scope=()), entry("b", rs.ItemState(completed=PLANNED))]
+
+        run = sc.landed(items, make_run("ab", begun="ab"), "a")
+
+        self.assertEqual(run.stale, ())
+
+    def test_a_landed_quick_item_makes_only_an_overlapping_plan_old(self):
+        items = [
+            profiled("a", "quick", completed=("impl",), mark="x", scope=("a.py",)),
+            entry("b", rs.ItemState(completed=PLANNED), scope=("a.py",)),
+            entry("c", rs.ItemState(completed=PLANNED), scope=("c.py",)),
+        ]
+
+        run = sc.landed(items, make_run("abc", begun="abc"), "a")
+
+        self.assertEqual(run.stale, ("b",))
+
+
+class ScopeByProfileTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def scope_of(self, mark, *details, state=None, scope=None):
+        lines = [f"- [{mark}] A  <!-- id: a -->", *(f"      {line}" for line in details)]
+        (self.root / "QUEUE.md").write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+        folder = self.root / rs.ITEMS_DIR / "a"
+        if state:
+            rs.write_state(folder, state)
+        if scope:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / sc.SCOPE_FILE).write_text(json.dumps({"files": scope}), encoding="utf-8")
+        return sc.read_items(self.root, make_run("a"))[0].scope
+
+    def test_a_review_item_changes_no_files(self):
+        self.assertEqual(self.scope_of(" ", "relay: profile=review", "relay: target=other"), ())
+
+    def test_a_quick_item_has_a_scope_only_once_it_is_done(self):
+        self.assertIsNone(self.scope_of("~", "relay: profile=quick", scope=["old.py"]))
+        self.assertEqual(self.scope_of("x", "relay: profile=quick", scope=["a.py"]), ("a.py",))
+
+
 if __name__ == "__main__":
     unittest.main()

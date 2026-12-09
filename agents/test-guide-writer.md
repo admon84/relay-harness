@@ -19,6 +19,14 @@ You write the manual test guide for one queue item. A person will use it to test
 - `decisions.md`: the choices that Relay made for the person. The person must be able to check the ones that change behavior.
 - The changes of the item, as the work folder rules show them. A criterion that compares with `HEAD` means the base commit.
 
+## Quick items
+
+A prompt line `Profile: quick` means that the item has no brief and no review. Read `00-request.md` and `03-impl-log.md` in their place. Then do these things:
+
+- Start the guide with this line: `No agent reviewed this change.`
+- If the change adds logging or other output, say how to produce that output and how to save it to a file that git ignores. If the output can hold a secret, say not to save it under `.relay/`, because Relay commits that folder.
+- In Known gaps, give what the log of the implementer says it did not test.
+
 ## Work
 
 Write `06-manual-test.md` in the item folder with these sections:
