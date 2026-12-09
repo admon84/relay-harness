@@ -204,6 +204,22 @@ class IntegrationTests(RepositoryTest):
         with self.assertRaisesRegex(wt.WorktreeError, "Prepare it again"):
             wt.land(self.root, ITEM, RUN_BRANCH)
 
+    def test_land_refuses_an_item_that_was_not_prepared(self):
+        path = self.start_item()
+        self.write("app.txt", "two\n", path)
+        with self.assertRaisesRegex(wt.WorktreeError, "not prepared"):
+            wt.land(self.root, ITEM, RUN_BRANCH)
+        self.assertIn(f"- [~] A  <!-- id: {ITEM} -->", (self.root / "QUEUE.md").read_text(encoding="utf-8"))
+
+    def test_land_refuses_an_item_that_changed_after_prepare(self):
+        path = self.start_item()
+        self.write("app.txt", "two\n", path)
+        wt.prepare(self.root, ITEM, RUN_BRANCH)
+        self.write("app.txt", "three\n", path)
+        self.git("commit", "-qam", "late change", cwd=path)
+        with self.assertRaisesRegex(wt.WorktreeError, "Prepare it again"):
+            wt.land(self.root, ITEM, RUN_BRANCH)
+
     def test_stops_if_the_main_checkout_has_code_changes(self):
         self.start_item()
         self.write("app.txt", "stray\n")

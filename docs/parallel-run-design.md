@@ -1,6 +1,6 @@
 # Parallel run: design
 
-Status: proposed for 0.11.0. Build steps 1 to 3 are done, so items run one at a time in worktrees. No real run tested step 3. The target branch is not built, and no build step names it.
+Status: proposed for 0.11.0. Build steps 1 to 3 are done, so items run one at a time in worktrees. One real run tested the normal path of step 3. The target branch is not built, and no build step names it.
 
 ## Goal
 
@@ -230,6 +230,10 @@ A test with git 2.54 on the same computer found two limits:
 
 - If a path in a new worktree passes about 260 characters, `git worktree add` fails. Git has the setting `core.longpaths` for this, and Relay does not change it.
 - If a program holds a file open, `git worktree remove` forgets the worktree but leaves its folder. Relay reports the folder and does not delete it. The same item cannot get a new worktree until you delete the folder.
+
+A real run on 2026-12-09 tested step 3 with two small items in a scratch repository. Both items finished, each with one commit. The run took 7.4 minutes and cost $2.31. It did not reach the integration checker, a conflict, a fix round, or a blocked item.
+
+That run's review of the code found one fault. `land` marked an item done when the orchestrator skipped `prepare`, and it committed only the records. `land` now compares the item branch with the commit that `prepare` stored, and it refuses a mismatch.
 
 ## Not in this version
 
