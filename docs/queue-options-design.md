@@ -1,6 +1,6 @@
 # Per-item queue options: design
 
-Status: proposed for 0.12.0. Nothing is built.
+Status: in build for 0.12.0.
 
 ## Goal
 
@@ -134,6 +134,45 @@ A late retro sees the whole batch, so it finds a repeated trap that a single ite
 
 The cost is in the state. An item with all early stages done has its commit but not its late stages, so the queue mark and `state.json` must say so. The run must find such an item after a crash. This is a scheduling policy, like the parallel run design. Build it on the same action loop, where a script says which action comes next.
 
+## With parallel runs
+
+The sections above are older than the scheduler of `docs/parallel-run-design.md`. These rules add what the scheduler needs.
+
+### A quick item and its scope
+
+A quick item has no plan writer, so it writes no `scope.json`. The scheduler knows the profile and applies these rules:
+
+- A quick item implements only when no earlier item that can change code is still on its way to the run branch.
+- A later item implements only after the quick item is on the run branch.
+- When the quick item joins the run branch, `relay_worktree.py` writes its changed files to `scope.json`. A later item then plans again only if it names one of these files.
+- A review item changes no code. No item waits for it, and Relay does not test it on newer code.
+
+The brief and plan stages of other items still run next to a quick item.
+
+### Pause with several items
+
+- Items that already started run to their end and join the run branch.
+- An item before the pause item in the run order can still start.
+- No item after the pause item starts, also while the pause item still runs.
+- When this rule holds back an item, `schedule next` names the pause item in `paused_by`. The run ends with the status `done`, and the report names the item.
+- A queue edit that adds a bad option uses the same rule. `schedule next` gives `options_error`, the active items finish, and the run writes its report.
+
+### Groups in the action loop
+
+- A grouped item runs its early stages and joins the run branch. `state.json` then holds `landed`, and the queue mark stays `[~]`.
+- The worktree stays until the late stages end. If it is gone, Relay makes it again from the item commit.
+- A landed item that waits for its group does not count against the parallel limit. Later items do not wait for it.
+- The late stages start when each queued or in-progress item of the group is landed. A blocked item does not hold the group.
+- Only one retro runs at a time. In a group, the retros run in queue order, and each one gets a `Group item folder:` line for each earlier item.
+- After the late stages, the action `close` marks the item `[x]` and commits its records. A grouped item thus has a code commit and a record commit.
+- If the run ends before the group is complete, the report lists the item as `landed`. The next run continues it.
+- If `pause=after` is on the last item of a group, the late stages run before the pause.
+- `group` on a `review` item is an error, because a review has no late stage.
+
+### Status band
+
+The band draws the stage list that `relay_state.py status` gives, and `hooks/status-model.ts` has no list of its own. The seven dots come from the stage lists in `relay_state.py`. Those lists follow the profile: two dots for `quick` and one for `review`.
+
 ## Logs for a later item
 
 Relay does not move log output between items. You do these steps:
@@ -205,12 +244,14 @@ If a key later gets a project default, put it in `.relay/config.json` under the 
 | `agents/branch-reviewer.md` | New agent, read only. It reviews a branch through git. |
 | `scripts/relay_state.py` | New stage `branch_review`, which has no fix loop |
 | `agents/implementer.md`, `agents/test-guide-writer.md` | Work without a brief, a plan, and reviews |
+| `scripts/relay_schedule.py` | The rules of With parallel runs |
+| `scripts/relay_worktree.py` | Target of a review, changed files of a quick item, and landing of a grouped item |
 | `scripts/tests/` | Tests for the parser, each profile order, stored options, and the pause |
 | `docs/`, `README.md`, `examples/QUEUE.md`, `.claude-plugin/plugin.json` | Describe the syntax and raise the version |
 
 The script writes `00-request.md` in place of the orchestrator. This keeps the removal of option lines in tested code.
 
-The status panel likely needs no code change, because it draws the stage list that the script gives. Only a real run can prove this.
+The status panel needs no code change, because it draws the stage list that the script gives. See Status band. Only a real run can prove this.
 
 ## Build order
 
