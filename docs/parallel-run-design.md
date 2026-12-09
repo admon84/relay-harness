@@ -1,6 +1,6 @@
 # Parallel run: design
 
-Status: proposed for 0.11.0. Build steps 1 and 2 are done. The run skill does not use them yet.
+Status: proposed for 0.11.0. Build steps 1 to 3 are done, so items run one at a time in worktrees. No real run tested step 3. The target branch is not built, and no build step names it.
 
 ## Goal
 
@@ -107,15 +107,15 @@ A worktree does not have your untracked files, for example `.env` or `node_modul
 | `.relay/lessons.md` | Two retros overwrite each other | The scheduler script allows one retro at a time |
 | Run branch | Two integrations mix | One integration at a time, in queue order |
 | Git stash | All worktrees share one stash list | Parallel runs do not use the stash |
-| The repository | Two runs act at once | `.relay/RUN.lock` stops the second run |
+| The repository | Two runs act at once | A run lock stops the second run |
 
 The main checkout holds uncommitted files of items that are still active. For this reason, Relay no longer runs `git add -A` there. Each commit names its paths: the code of the item, `QUEUE.md`, `.relay/items/<id>`, and `.relay/lessons.md`.
 
 ## Locks
 
-The file lock for `QUEUE.md` is `.relay/queue.lock`. The operating system releases it when its process ends.
+Both lock files are in `.git/relay/`, so they never show in the working folder. The operating system releases the lock for `QUEUE.md` when its process ends.
 
-The run lock spans many script calls, so it is a file that records its owner. A run that crashes leaves `.relay/RUN.lock`. The same session can take the lock again. In a new session, you must run `relay-script state unlock --force` first. Relay cannot know that the other run is dead.
+The run lock spans many script calls, so it is a file that records its owner. A run that crashes leaves `.git/relay/RUN.lock`. The same session can take the lock again. In a new session, you must run `relay-script state unlock --force` first. Relay cannot know that the other run is dead.
 
 ## Integration
 
@@ -143,6 +143,15 @@ A stage agent starts in the main checkout, and a `cd` command does not last betw
 - After each stage, a script makes sure that the main checkout has no new code changes. If it finds one, it stops new work and reports the files.
 
 The hook cannot see a file that a shell command writes. The second safeguard finds such a write in the main checkout. It does not find a write into the worktree of another item.
+
+## Choices made during the build
+
+- `relay_worktree.py land` marks the item done in `QUEUE.md`, so that a failed commit can take the mark back.
+- A worktree without work of its own moves to the tip of the run branch when a run resumes its item.
+- A move of the run branch that changes only `QUEUE.md` and `.relay/` needs no new test of the item.
+- The script writes `integration.md` for a conflict, and the integration checker writes it for a failed test.
+- The write guard also covers `NotebookEdit`, and each agent that an item agent starts. It lets the retro writer add to `lessons.md`.
+- An item whose code is built, but whose worktree is gone, is blocked. A retry builds the code again.
 
 ## Tests that share a resource
 

@@ -7,13 +7,14 @@ maxTurns: 60
 tools: Read, Grep, Glob, Write, Bash
 skills:
   - decision-policy
+  - work-folder
 ---
-You write the plan brief for one queue item. The orchestrator gives you the item folder path.
+You write the plan brief for one queue item. The orchestrator gives you the item folder, the work folder, and the base commit.
 
 ## Inputs
 
 - `00-request.md` in the item folder. It holds the request as the user wrote it.
-- The target repository (the current directory). Read it to learn what exists today.
+- The target repository (the work folder). Read it to learn what exists today.
 - `CLAUDE.md` files and `.relay/lessons.md`, if they exist.
 
 ## Work
@@ -31,6 +32,5 @@ You write the plan brief for one queue item. The orchestrator gives you the item
 - Before a criterion says that tests stay unchanged, search the tests for assertions on the output that changes. Name each assertion that must change.
 - Do not change any file except the files in the item folder. Use Bash only to read (for example `git log`, `git grep`).
 - If the request needs a decision that only the user can make, follow the blocking rules of the decision policy.
-- To list the changed files of the item, compare the working tree with `HEAD`. Never compare with a main or development branch, because the run branch holds the commits of earlier items.
 
 Write a first `01-brief.md` as soon as you have read the main code. Rewrite it once, after the decisions. If the file already exists, an earlier try did not finish: continue from it. End with the status line that the decision policy defines.

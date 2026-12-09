@@ -42,7 +42,7 @@ class RepositoryTest(unittest.TestCase):
         self.addCleanup(environment.stop)
         self.git("init", "-q", "-b", "main")
         self.write("app.txt", "one\n")
-        self.write("QUEUE.md", "# Queue\n")
+        self.write("QUEUE.md", f"- [~] A  <!-- id: {ITEM} -->\n- [~] B  <!-- id: {OTHER} -->\n")
         self.write(".gitignore", ".env\nnode_modules/\n")
         self.commit("Start")
         self.git("switch", "-q", "-c", RUN_BRANCH)
@@ -107,6 +107,28 @@ class CreateTests(RepositoryTest):
         self.start_item()
         self.assertEqual((path / "setup.log").read_text(encoding="utf-8"), "ok\n")
 
+    def test_an_untouched_worktree_follows_the_run_branch(self):
+        path = self.start_item()
+        self.write("app.txt", "later\n")
+        self.commit("Land another item")
+        self.start_item()
+        self.assertEqual((path / "app.txt").read_text(encoding="utf-8"), "later\n")
+
+    def test_a_worktree_with_work_stays_on_its_base(self):
+        path = self.start_item()
+        self.write("new.txt", "work\n", path)
+        base = self.git("rev-parse", "HEAD")
+        self.write("app.txt", "later\n")
+        self.commit("Land another item")
+        self.assertEqual(wt.create(self.root, ITEM, RUN_ID, RUN_BRANCH)["base"], base)
+        self.assertEqual((path / "app.txt").read_text(encoding="utf-8"), "one\n")
+
+    def test_a_built_item_without_its_worktree_is_lost(self):
+        state = wt.rs.ItemState(completed=("brief", "plan", "impl"))
+        wt.rs.write_state(self.root / wt.rs.ITEMS_DIR / ITEM, state)
+        self.assertEqual(wt.create(self.root, ITEM, RUN_ID, RUN_BRANCH), {"outcome": "lost"})
+        self.assertFalse(wt.worktree_path(self.root, ITEM).exists())
+
     def test_refuses_main_as_the_run_branch(self):
         with self.assertRaisesRegex(wt.WorktreeError, "never commits to main"):
             wt.create(self.root, ITEM, RUN_ID, "main")
@@ -119,7 +141,6 @@ class IntegrationTests(RepositoryTest):
         self.write(f".relay/items/{ITEM}/commit-message.txt", "Add the new file\n")
         self.write(".relay/lessons.md", "- lesson\n")
         self.write(f".relay/items/{OTHER}/00-request.md", "# Another active item\n")
-        self.write("QUEUE.md", "# Queue\n\n- [x] Add a\n")
 
         self.assertEqual(wt.prepare(self.root, ITEM, RUN_BRANCH), {"outcome": "ready", "needs_check": False})
         commit = wt.land(self.root, ITEM, RUN_BRANCH)["commit"]
@@ -137,6 +158,7 @@ class IntegrationTests(RepositoryTest):
             },
         )
         self.assertEqual(self.git("rev-list", "--count", f"main..{RUN_BRANCH}"), "1")
+        self.assertIn(f"- [x] A  <!-- id: {ITEM} -->", self.git("show", "HEAD:QUEUE.md"))
 
     def test_a_later_item_needs_a_check_and_keeps_that_need_when_prepared_twice(self):
         first, second = self.start_item(), self.start_item(OTHER)
@@ -162,12 +184,15 @@ class IntegrationTests(RepositoryTest):
         self.assertEqual(self.git("rev-parse", "HEAD"), tip)
         self.assertEqual(self.git("status", "--porcelain", cwd=second), "")
         self.assertEqual((second / "app.txt").read_text(encoding="utf-8"), "second\n")
+        note = (self.root / ".relay" / "items" / OTHER / "integration.md").read_text(encoding="utf-8")
+        self.assertIn("- `app.txt`", note)
 
     def test_refuses_an_item_that_committed_a_change_to_the_queue(self):
         path = self.start_item()
+        queue = (path / "QUEUE.md").read_text(encoding="utf-8")
         self.write("QUEUE.md", "# Changed\n", path)
         self.commit("Edit the queue", cwd=path)
-        self.write("QUEUE.md", "# Queue\n", path)
+        self.write("QUEUE.md", queue, path)
         self.assertEqual(wt.prepare(self.root, ITEM, RUN_BRANCH), {"outcome": "refused", "files": ["QUEUE.md"]})
 
     def test_land_refuses_if_the_run_branch_moved_after_prepare(self):
@@ -203,23 +228,33 @@ class IntegrationTests(RepositoryTest):
         path = self.start_item()
         self.write("app.txt", "two\n", path)
         self.write("new.txt", "work\n", path)
-        self.write("QUEUE.md", "# Queue\n\n- [x] Add a\n")
+        self.write("QUEUE.md", (self.root / "QUEUE.md").read_text(encoding="utf-8") + "- [ ] Added by the user\n")
+        queue = (self.root / "QUEUE.md").read_text(encoding="utf-8")
         wt.prepare(self.root, ITEM, RUN_BRANCH)
         hook = self.root / ".git" / "hooks" / "pre-commit"
         hook.write_text("#!/bin/sh\necho refused-by-hook >&2\nexit 1\n", encoding="utf-8", newline="\n")
         hook.chmod(0o755)
-        status = self.git("status", "--porcelain", "--untracked-files=all")
+        status = self.git("status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).relay")
 
         with self.assertRaisesRegex(wt.WorktreeError, "refused-by-hook"):
             wt.land(self.root, ITEM, RUN_BRANCH)
 
-        self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), status)
+        self.assertEqual(
+            self.git("status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).relay"), status
+        )
         self.assertEqual((self.root / "app.txt").read_text(encoding="utf-8"), "one\n")
-        self.assertEqual((self.root / "QUEUE.md").read_text(encoding="utf-8"), "# Queue\n\n- [x] Add a\n")
+        self.assertEqual((self.root / "QUEUE.md").read_text(encoding="utf-8"), queue)
+
+    def test_a_move_of_records_alone_needs_no_check(self):
+        self.write("b.txt", "b\n", self.start_item())
+        self.write(".relay/runs/r/RUN-REPORT.md", "report\n")
+        self.commit("Add run report")
+        self.assertEqual(wt.prepare(self.root, ITEM, RUN_BRANCH), {"outcome": "ready", "needs_check": False})
 
     def test_an_item_without_changes_makes_no_commit(self):
         self.start_item()
-        self.write(".gitignore", ".env\nnode_modules/\n.relay/\n")
+        self.write(".gitignore", ".env\nnode_modules/\n.relay/\nQUEUE.md\n")
+        self.git("rm", "-q", "--cached", "QUEUE.md")
         self.commit("Ignore Relay records")
         tip = self.git("rev-parse", "HEAD")
         self.assertEqual(self.land(), {"commit": None})
@@ -258,6 +293,18 @@ class SaveAndRemoveTests(RepositoryTest):
             with self.assertRaisesRegex(wt.WorktreeError, "files remain in"):
                 wt.remove(self.root, ITEM)
         self.assertTrue(path.exists())
+
+
+class CheckTests(RepositoryTest):
+    def test_passes_with_changed_records_and_a_worktree(self):
+        self.start_item()
+        self.write(".relay/lessons.md", "- lesson\n")
+        self.assertEqual(wt.check(self.root, RUN_BRANCH), {"outcome": "clean"})
+
+    def test_names_a_file_that_an_agent_wrote_in_the_main_checkout(self):
+        self.write("stray.txt", "x\n")
+        with self.assertRaisesRegex(wt.WorktreeError, "stray.txt"):
+            wt.check(self.root, RUN_BRANCH)
 
 
 class CommandLineTests(RepositoryTest):

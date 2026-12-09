@@ -3,10 +3,12 @@
 
 Each item works in its own worktree on its own branch, and arrives on the run
 branch as one commit. Integration has two commands, `prepare` and `land`, because
-an agent tests the combined code between them.
+an agent tests the combined code between them. `check` finds a write that missed
+the worktree.
 
-An error means that the repository is not in a state that Relay can act on. A
-problem of the item itself (a conflict, a forbidden change) is an `outcome`.
+An error means that the repository is not in a state that Relay can act on, so
+the run stops. A problem of the item itself (a conflict, a forbidden change, lost
+work) is an `outcome`.
 """
 from __future__ import annotations
 
@@ -27,6 +29,7 @@ WORKTREES_DIR = Path(".claude") / "worktrees"
 INCLUDE_FILE = ".worktreeinclude"
 CONFIG_FILE = Path(".relay") / "config.json"
 LESSONS_FILE = Path(".relay") / "lessons.md"
+INTEGRATION_FILE = "integration.md"
 # Kept in the git folder of the worktree, so that it is never committed and goes away with the worktree.
 RECORD_FILE = "relay-worktree.json"
 PROTECTED_BRANCHES = ("main", "master")
@@ -203,27 +206,52 @@ def _run_setup(root: Path, path: Path) -> None:
         raise _failure(f"setup_command in {path}", result)
 
 
+def _add_worktree(root: Path, path: Path, item_id: str, run_id: str, tip: str) -> None:
+    if path.exists():
+        raise WorktreeError(f"{path} exists and is not a worktree")
+    _exclude_worktrees(root)
+    _git(root, "worktree", "add", "-b", _free_branch(root, run_id, item_id), str(path), tip)
+    _write_record(path, Record(base=tip))
+
+
+def _follow_tip(path: Path, record: Record, tip: str) -> Record:
+    """Move a worktree that holds no work of its own to the tip of the run branch.
+
+    An item that stopped before the implementation then plans against current code.
+    """
+    untouched = _commit_id(path, "HEAD") == record.base and not _git_line(path, "status", "--porcelain")
+    if record.base == tip or not untouched:
+        return record
+    _git(path, "reset", "-q", "--keep", tip)
+    moved = replace(record, base=tip)
+    _write_record(path, moved)
+    return moved
+
+
 def create(root: Path, item_id: str, run_id: str, run_branch: str) -> dict:
-    """Make the worktree of an item, or return the one that an earlier run left."""
+    """Make the worktree of an item, or return the one that an earlier run left.
+
+    The outcome is `lost` for an item whose code was built and whose worktree is
+    gone, because a new worktree would not hold that code.
+    """
     _require_run_branch(run_branch)
     path = worktree_path(root, item_id)
+    tip = _commit_id(root, run_branch)
     if path not in _registered_worktrees(root):
-        if path.exists():
-            raise WorktreeError(f"{path} exists and is not a worktree")
-        _exclude_worktrees(root)
-        branch = _free_branch(root, run_id, item_id)
-        tip = _commit_id(root, run_branch)
-        _git(root, "worktree", "add", "-b", branch, str(path), tip)
-        _write_record(path, Record(base=tip))
+        if "impl" in rs.read_state(root / rs.ITEMS_DIR / item_id).completed:
+            return {"outcome": "lost"}
+        _add_worktree(root, path, item_id, run_id, tip)
     elif not path.is_dir():
         raise WorktreeError(f"git lists a worktree at {path}, but the folder is gone. Run `git worktree prune`")
     branch = _item_branch(path, item_id)
     record = _read_record(path)
-    if not record.ready:
+    if record.ready:
+        record = _follow_tip(path, record, tip)
+    else:
         _copy_included(root, path)
         _run_setup(root, path)
         _write_record(path, replace(record, ready=True))
-    return {"path": str(path), "branch": branch}
+    return {"outcome": "ready", "path": str(path), "branch": branch, "base": record.base}
 
 
 def _commit_all(root: Path, path: Path, item_id: str, wip: bool) -> str | None:
@@ -246,6 +274,12 @@ def save(root: Path, item_id: str, wip: bool = False) -> dict:
     path = _require_worktree(root, item_id)
     _item_branch(path, item_id)
     return {"commit": _commit_all(root, path, item_id, wip)}
+
+
+def check(root: Path, run_branch: str) -> dict:
+    """Fail if the main checkout left the run branch or holds changes that are not Relay records."""
+    _require_clean_checkout(root, run_branch)
+    return {"outcome": "clean"}
 
 
 def _require_clean_checkout(root: Path, run_branch: str) -> None:
@@ -285,11 +319,24 @@ def _rebase(path: Path, onto: str, base: str) -> list[str]:
     return conflicts
 
 
+def _code_differs(root: Path, old: str, new: str) -> bool:
+    """Whether two commits differ outside the Relay records, which no test reads."""
+    return _git(root, "diff", "--quiet", old, new, "--", *OUTSIDE_RECORDS, allow=(1,)).returncode == 1
+
+
+def _note_conflict(root: Path, item_id: str, branch: str, run_branch: str, files: list[str]) -> None:
+    """Tell the next plan why this try did not fit."""
+    note = root / rs.ITEMS_DIR / item_id / INTEGRATION_FILE
+    listed = "".join(f"- `{name}`\n" for name in files)
+    entry = f"## Conflict\n\nBranch `{branch}` conflicts with `{run_branch}` in these files:\n\n{listed}\n"
+    rq.write_text(note, rq.read_queue(note) + entry)
+
+
 def prepare(root: Path, item_id: str, run_branch: str) -> dict:
     """Commit the item code and move it onto the tip of the run branch."""
     _require_clean_checkout(root, run_branch)
     path = _require_worktree(root, item_id)
-    _item_branch(path, item_id)
+    branch = _item_branch(path, item_id)
     record = _read_record(path)
     _commit_all(root, path, item_id, wip=False)
     forbidden = _forbidden_changes(path, record.base)
@@ -298,8 +345,9 @@ def prepare(root: Path, item_id: str, run_branch: str) -> dict:
     tip = _commit_id(root, run_branch)
     conflicts = _rebase(path, tip, record.base)
     if conflicts:
+        _note_conflict(root, item_id, branch, run_branch, conflicts)
         return {"outcome": "conflict", "files": conflicts}
-    moved = record.moved or record.base != tip
+    moved = record.moved or _code_differs(root, record.base, tip)
     _write_record(path, replace(record, base=tip, moved=moved))
     return {"outcome": "ready", "needs_check": moved}
 
@@ -323,7 +371,7 @@ def _undo_squash(root: Path, code: list[str], records: list[str]) -> None:
 
 
 def land(root: Path, item_id: str, run_branch: str) -> dict:
-    """Squash a prepared item into one commit on the run branch, with its records."""
+    """Mark a prepared item done and squash it into one commit on the run branch, with its records."""
     _require_clean_checkout(root, run_branch)
     path = _require_worktree(root, item_id)
     branch = _item_branch(path, item_id)
@@ -336,6 +384,8 @@ def land(root: Path, item_id: str, run_branch: str) -> dict:
         raise WorktreeError(f"item {item_id} changes Relay records: {', '.join(forbidden)}")
     message = _commit_message(root, item_id)
     code = _git_paths(root, "diff", "-z", "--name-only", "--no-renames", tip, branch)
+    queue = root / rq.DEFAULT_QUEUE_FILE
+    rq.update_queue(queue, lambda text: rq.finish_item(text, item_id, "done"))
     records = _record_files(root, item_id)
     try:
         # --ff overrides a `merge.ff=false` setting, which git refuses to combine with --squash.
@@ -348,6 +398,7 @@ def land(root: Path, item_id: str, run_branch: str) -> dict:
     except WorktreeError:
         # For example, a commit hook refused the commit.
         _undo_squash(root, code, records)
+        rq.update_queue(queue, lambda text: rq.reopen_item(text, item_id))
         raise
     return {"commit": _git_line(root, "rev-parse", "--short", "HEAD")}
 
@@ -396,11 +447,16 @@ def build_parser() -> argparse.ArgumentParser:
     add("prepare", "commit the item and move it onto the run branch tip", run_branch=True)
     add("land", "squash a prepared item into the run branch", run_branch=True)
     add("remove", "remove the worktree and keep the branch")
+    commands.add_parser("check", help="fail if the main checkout has changes").add_argument(
+        "--run-branch", required=True
+    )
     return parser
 
 
 def run(args: argparse.Namespace) -> dict:
     root = args.root.resolve()
+    if args.command == "check":
+        return check(root, args.run_branch)
     if args.command == "create":
         return create(root, args.id, args.run_id, args.run_branch)
     if args.command == "save":

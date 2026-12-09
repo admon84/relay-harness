@@ -2,9 +2,9 @@
 """Track the stage of each Relay item and build the dry run and the run report.
 
 The orchestrator asks `next` which stage comes next and reports each result back
-with `done`, the loop commands (`review` and `fix`, `quality` and `refactor`), and
-`commit`. It records each work-in-progress commit with `wip`. The stage order, the review loops, and the round limit live here, so
-they are tested code and not model judgment.
+with `done`, the loop commands (`review` and `fix`, `quality` and `refactor`),
+`integration`, and `commit`. The stage order, the review loops, and the round
+limits live here, so they are tested code and not model judgment.
 """
 from __future__ import annotations
 
@@ -22,8 +22,11 @@ import relay_queue as rq
 STATE_FILE = "state.json"
 ITEMS_DIR = Path(".relay") / "items"
 PAUSE_FILE = Path(".relay") / "PAUSE"
-RUN_LOCK_FILE = Path(".relay") / "RUN.lock"
+RUN_LOCK_FILE = "RUN.lock"
 MAX_FIX_ROUNDS = 2
+MAX_INTEGRATION_FAILURES = 2
+INTEGRATION_FAILURES = ("conflict", "check-failed")
+INTEGRATION_CHECK_AGENT = "integration-checker"
 PRE_REVIEW_STAGES = ("brief", "plan", "impl")
 POST_REVIEW_STAGES = ("test_guide", "retro")
 STAGES = PRE_REVIEW_STAGES + ("review", "quality") + POST_REVIEW_STAGES
@@ -94,7 +97,7 @@ class ItemState:
     review: LoopState = LoopState()
     quality: LoopState = LoopState()
     commit: str | None = None
-    wip_commits: tuple[str, ...] = ()
+    integration_failures: tuple[str, ...] = ()
 
     # Each loop is stored in the field named after its stage, so LOOPS and the
     # fields of this class must change together.
@@ -118,7 +121,7 @@ class ItemState:
             "quality_reviews": list(self.quality.results),
             "refactor_rounds": self.quality.rounds,
             "commit": self.commit,
-            "wip_commits": list(self.wip_commits),
+            "integration_failures": list(self.integration_failures),
         }
 
     @classmethod
@@ -128,7 +131,7 @@ class ItemState:
             review=LoopState(tuple(data.get("reviews", ())), int(data.get("fix_rounds", 0))),
             quality=LoopState(tuple(data.get("quality_reviews", ())), int(data.get("refactor_rounds", 0))),
             commit=data.get("commit"),
-            wip_commits=tuple(data.get("wip_commits", ())),
+            integration_failures=tuple(data.get("integration_failures", ())),
         )
 
 
@@ -142,6 +145,9 @@ class Step:
 
 
 def next_step(state: ItemState, stop_after: str | None = None) -> Step:
+    if len(state.integration_failures) >= MAX_INTEGRATION_FAILURES:
+        failures = ", ".join(state.integration_failures)
+        return Step("blocked", f"the item did not fit the run branch twice ({failures}). See integration.md")
     for stage in PRE_REVIEW_STAGES:
         if stage not in state.completed:
             return Step(stage)
@@ -210,14 +216,28 @@ def record_loop_round(state: ItemState, spec: LoopSpec) -> ItemState:
 def reset_for_retry(state: ItemState) -> ItemState:
     """Restart a blocked item at the implementation stage.
 
-    Blocking stashes the code changes of the item, so the code must be built
+    The code of a blocked item stays on its old branch, so the code must be built
     again. The brief and the plan stay, because the user's answer is read by
     every stage agent through the decision policy. Both review loops must
-    reset, or an item that used up its rounds could never run again. The
-    work-in-progress commits stay on the branch, so the reviews must still read them.
+    reset, or an item that used up its rounds could never run again.
     """
     kept = tuple(stage for stage in state.completed if stage in ("brief", "plan"))
-    return ItemState(completed=kept, wip_commits=state.wip_commits)
+    return ItemState(completed=kept)
+
+
+def record_integration_failure(state: ItemState, failure: str) -> ItemState:
+    """A finished item did not fit the run branch.
+
+    The first time, the item runs again from the plan stage, on the new tip. The
+    second time, the state stays and `next_step` reports it as blocked.
+    """
+    if failure not in INTEGRATION_FAILURES:
+        raise StateError(f"an integration failure is one of {', '.join(INTEGRATION_FAILURES)}")
+    _require_stage(state, "finish")
+    failures = state.integration_failures + (failure,)
+    if len(failures) >= MAX_INTEGRATION_FAILURES:
+        return replace(state, integration_failures=failures)
+    return ItemState(completed=("brief",), integration_failures=failures)
 
 
 def archive_blocked_note(folder: Path) -> None:
@@ -236,12 +256,21 @@ def archive_blocked_note(folder: Path) -> None:
 def request_pause(flag: Path) -> None:
     """Ask the active run to stop after its current item. The run checks the flag between items.
 
-    The run commits with `git add -A`, and the flag can appear in the middle of
+    The run commits the `.relay` folder, and the flag can appear in the middle of
     an item, so the flag is listed in `.relay/.gitignore` to keep it out of the
-    item commit.
+    commit.
     """
-    rq.ignore_in_folder(flag.parent, flag.name)
+    _ignore_in_folder(flag.parent, flag.name)
     rq.write_text(flag, "")
+
+
+def _ignore_in_folder(folder: Path, name: str) -> None:
+    gitignore = folder / ".gitignore"
+    text = rq.read_queue(gitignore)
+    if name in text.splitlines():
+        return
+    separator = "" if not text or text.endswith("\n") else "\n"
+    rq.write_text(gitignore, f"{text}{separator}{name}\n")
 
 
 def clear_pause(flag: Path) -> bool:
@@ -281,7 +310,6 @@ def acquire_run_lock(lock: Path, owner: str, now: datetime) -> None:
             )
         if holder:
             return
-        rq.ignore_in_folder(lock.parent, lock.name)
         rq.write_text(lock, json.dumps({"owner": owner, "started": now.isoformat(timespec="seconds")}) + "\n")
 
 
@@ -343,7 +371,7 @@ def stage_timeline(state: ItemState, stop_after: str | None = None) -> list[dict
     entries = _history(state)
     step = next_step(state, stop_after)
     if step.stage == "blocked":
-        # Only a review loop blocks, so the last stage that ran is the one that blocked.
+        # The last stage that ran is the one that blocked. A failed integration comes after them all.
         unreachable = STAGES[STAGES.index(entries[-1]["stage"]) + 1 :]
         return entries + [_stage_entry(stage, "skipped") for stage in unreachable]
     label = "next"
@@ -462,6 +490,11 @@ def load_agent_settings(agents_dir: Path) -> dict[str, tuple[str, str]]:
     }
 
 
+def _dry_run_agent(agent: str, settings: dict[str, tuple[str, str]]) -> str:
+    model, effort = settings.get(agent, ("unknown", "unknown"))
+    return f"{agent}, {model}/{effort}"
+
+
 def _dry_run_line(label: str, agent: str, settings: dict[str, tuple[str, str]]) -> str:
     model, effort = settings.get(agent, ("unknown", "unknown"))
     return f"{label:<13} {agent:<18} {model}/{effort}"
@@ -490,6 +523,10 @@ def render_dry_run(
             f"A failed {spec.stage} adds up to {MAX_FIX_ROUNDS} {spec.fix_stage} rounds"
             f" (implementer, then {AGENT_BY_STAGE[spec.stage]})."
         )
+    lines.append(
+        "If the run branch has new code when an item is ready, one more check runs"
+        f" ({_dry_run_agent(INTEGRATION_CHECK_AGENT, settings)})."
+    )
     return "\n".join(lines) + "\n"
 
 
@@ -561,6 +598,8 @@ def collect_report_row(item: rq.Item, items_dir: Path) -> ReportRow:
 
 def render_report(run_id: str, branch: str, rows: list[ReportRow], paused: bool = False) -> str:
     lines = [f"# Run report: {run_id}", "", f"Branch: `{branch}`. Nothing was pushed.", ""]
+    if any(row.commit and row.outcome != "done" for row in rows):
+        lines += ["The commit of a blocked or stopped item is on its `relay/item-` branch, not on this one.", ""]
     if paused:
         lines += ["The run paused on request. Run `/relay:run` to continue with the next item.", ""]
     lines += ["## Items", ""]
@@ -629,9 +668,9 @@ def build_parser() -> argparse.ArgumentParser:
     commit = commands.add_parser("commit", help="record the commit hash of the item")
     add_folder(commit)
     commit.add_argument("hash")
-    wip = commands.add_parser("wip", help="record a work-in-progress commit of the item")
-    add_folder(wip)
-    wip.add_argument("hash")
+    integration = commands.add_parser("integration", help="record that the item did not fit the run branch")
+    add_folder(integration)
+    integration.add_argument("failure", choices=INTEGRATION_FAILURES)
     message = commands.add_parser("message", help="print the commit message of the item; changes nothing")
     add_folder(message)
     message.add_argument("--wip", action="store_true", help="mark the title as work in progress")
@@ -698,10 +737,10 @@ def run(args: argparse.Namespace) -> None:
             request_pause(flag)
             rq.print_json({"pause_requested": True})
     elif args.command == "lock":
-        acquire_run_lock(_project_root(args.queue) / RUN_LOCK_FILE, args.owner, datetime.now())
+        acquire_run_lock(rq.lock_path(_project_root(args.queue), RUN_LOCK_FILE), args.owner, datetime.now())
     elif args.command == "unlock":
         # --force and --owner exclude each other, so a forced release has no owner.
-        released = release_run_lock(_project_root(args.queue) / RUN_LOCK_FILE, args.owner)
+        released = release_run_lock(rq.lock_path(_project_root(args.queue), RUN_LOCK_FILE), args.owner)
         rq.print_json({"released": released})
     else:
         run_item_command(args)
@@ -736,8 +775,8 @@ def run_item_command(args: argparse.Namespace) -> None:
         state = reset_for_retry(state)
     elif args.command == "commit":
         state = replace(state, commit=args.hash)
-    elif args.command == "wip":
-        state = replace(state, wip_commits=state.wip_commits + (args.hash,))
+    elif args.command == "integration":
+        state = record_integration_failure(state, args.failure)
     write_state(args.folder, state)
 
 

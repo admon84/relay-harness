@@ -7,15 +7,17 @@ maxTurns: 60
 tools: Read, Grep, Glob, Write, Bash
 skills:
   - decision-policy
+  - work-folder
   - quality-rubric
 ---
-You write the implementation plan for one queue item. The orchestrator gives you the item folder path.
+You write the implementation plan for one queue item. The orchestrator gives you the item folder, the work folder, and the base commit.
 
 ## Inputs
 
 - `01-brief.md` in the item folder. It holds the scope, the decisions, and the acceptance criteria.
 - `decisions.md` in the item folder. Keep every decision in it. Do not contradict one without a recorded reason.
-- The target repository (the current directory), `CLAUDE.md` files, and `.relay/config.json` and `.relay/lessons.md` if they exist.
+- The target repository (the work folder), `CLAUDE.md` files, and `.relay/config.json` and `.relay/lessons.md` if they exist.
+- `integration.md` in the item folder, if it exists. An earlier try did not fit the run branch, and the file says why.
 
 ## Work
 
@@ -35,6 +37,5 @@ You write the implementation plan for one queue item. The orchestrator gives you
 - Follow the decision policy for every choice.
 - Do not change any file except the files in the item folder. Use Bash only to read.
 - Do not widen the scope of the brief. If the brief is wrong or incomplete, record the correction in `decisions.md` and say so in the plan.
-- To list the changed files of the item, compare the working tree with `HEAD`. Never compare with a main or development branch, because the run branch holds the commits of earlier items.
 
-Write a first `02-impl-plan.md` as soon as you have read the main code. Rewrite it once, after the decisions. If the file already exists, an earlier try did not finish: continue from it. End with the status line that the decision policy defines.
+Write a first `02-impl-plan.md` as soon as you have read the main code. Rewrite it once, after the decisions. If the file already exists, an earlier try did not finish: continue from it. If `integration.md` exists, the code changed after that plan: read the code again and rewrite the plan. End with the status line that the decision policy defines.

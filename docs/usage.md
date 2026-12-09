@@ -12,6 +12,8 @@ Relay keeps all of its other files in that same project:
 - `.relay/config.json` holds optional settings for the project.
 - `.relay/instructions.md` holds optional steps that you add to a run. See Project instructions.
 - `.relay/lessons.md` holds the traps of the project that Relay learned. Each item can add up to three. You can edit or delete entries.
+- `.claude/worktrees/` holds the worktree of each item that is not complete. Git ignores it.
+- `.git/relay/` holds the lock files of Relay.
 
 One file is outside the project: the list of prompt proposals, `~/.claude/relay/proposals.json`. All projects share it.
 
@@ -32,6 +34,23 @@ Two projects never share a queue or a `.relay` folder. You install the Relay plu
 ```
 
 The proof command is the command that shows that an item works. Use the command that fits your project, for example `pytest` or `dotnet test`.
+
+## Worktrees
+
+Each item changes code in its own git worktree, which is a second working folder of the same repository. Your working folder stays on the run branch. When an item is complete, Relay adds it there as one commit.
+
+A new worktree holds only the files that git tracks. It does not have your `.env` file or your `node_modules` folder. Use these two optional settings to prepare it:
+
+1. To copy files into each new worktree, list them in `.worktreeinclude` in the project root. The syntax is the one of `.gitignore`. Relay copies only the files that git also ignores.
+2. To run a command once in each new worktree, add `setup_command` to `.relay/config.json`:
+
+```json
+{
+  "setup_command": "npm ci"
+}
+```
+
+Relay never copies a secret file that you did not list. Your commit hooks also run in the worktree. If a hook needs installed packages, the setup command must install them.
 
 ## Project instructions
 
@@ -138,14 +157,33 @@ If a run has more than 20 items, each item mark stands for more than one item. A
 ## What a run does
 
 1. Relay does your `Before run` step, if you have one. Then it creates the branch `relay/run-<date>-<n>` from your current branch. If you already are on a `relay/run-` branch, it stays there.
-2. For each queued item, a fresh agent writes the brief, then the plan, then the code. Another agent reviews the code against the acceptance criteria. A failed review sends the item back for a fix, two rounds at most.
+2. For each queued item, Relay makes a branch and a worktree from the run branch. In the worktree, a fresh agent writes the brief, then the plan, then the code. Another agent reviews the code against the acceptance criteria. A failed review sends the item back for a fix, two rounds at most.
 3. A quality reviewer then grades the design and code quality against the quality rubric and your `CLAUDE.md` files. A failed quality review sends the item back for a refactor, two rounds at most. If findings are still open after that, the item is committed with quality debt. If a refactor breaks the proof command, the item is blocked.
 4. An agent writes the manual test guide. A last agent writes a retro: it adds lessons to `.relay/lessons.md` and proposes changes to the Relay prompts.
-5. Each finished item gets one commit. Its title and summary describe the code change, and they do not name the item. The run report is the place that connects an item to its commit hash. Relay never pushes.
-6. An item that cannot continue becomes blocked, and Relay goes to the next item.
+5. Each finished item gets one commit on the run branch. Its title and summary describe the code change, and they do not name the item. The run report is the place that connects an item to its commit hash. Relay never pushes. Then Relay removes the worktree and keeps the item branch.
+6. An item that cannot continue becomes blocked, and Relay goes to the next item. Its partial code stays on its item branch, `relay/item-<run id>/<id>`.
 7. At the end, Relay writes `RUN-REPORT.md`. Then it does your `After run` step, if you have one. The report does not record the result of that step.
 
-If you stop a run, run `/relay:run` again. Each item continues from the last stage that finished.
+If you stop a run, run `/relay:run` again. Each item continues from the last stage that finished, in the same worktree.
+
+## When an item does not fit the run branch
+
+The run branch can get new code while an item is in progress. This occurs, for example, after you resume a stopped item. Relay then does these things:
+
+1. It moves the item onto the new code.
+2. A separate agent runs the proof command again.
+3. If the move has a conflict or the command fails, Relay runs the item again from the plan stage. No agent resolves a conflict.
+4. If this occurs twice for one item, the item is blocked. `integration.md` in its item folder gives the reason.
+
+## When a run stops
+
+Relay stops the whole run if it cannot change the repository safely. For example, an agent wrote a file in your working folder, and not in its worktree. Relay changes nothing more, and the final message gives the error. Fix the problem, then run `/relay:run` again.
+
+One run can work in a project at a time. A run that crashed keeps its lock. If a new session reports the lock, make sure that no run is active. Then type this command in Claude Code:
+
+```
+! relay-script state unlock --force
+```
 
 ## Queue markers
 
@@ -172,7 +210,7 @@ To retry a blocked item, take these steps:
 2. Write your answer under each question.
 3. In `QUEUE.md`, change `[!]` to `[ ]`.
 
-The next run moves `blocked.md` to `blocked.previous.md`, and every stage agent reads it as a decision from you. The retry keeps the brief and the plan and builds the code again. If you changed the item text in `QUEUE.md`, Relay reads the new text.
+The next run moves `blocked.md` to `blocked.previous.md`, and every stage agent reads it as a decision from you. The retry keeps the brief and the plan and builds the code again, on a new item branch. If you changed the item text in `QUEUE.md`, Relay reads the new text.
 
 ## Prompt proposals
 
@@ -193,7 +231,10 @@ The import joins two proposals only if the file and the text are equal. A new so
 
 - Relay processes one item at a time, in queue order.
 - Relay does not test a user interface in a browser. You do that test.
-- If a run crashes inside the implementation stage, the project keeps partial changes. Commit, stash, or discard them before the next run.
+- If a run crashes inside a stage, the partial changes stay in the worktree of the item. The next run continues there.
+- Worktrees separate files. They do not separate ports, databases, or services on your computer.
+- Relay does not delete item branches. Delete the old ones yourself.
+- On Windows, a path in a worktree can pass 260 characters, and then git cannot make the worktree. The git setting `core.longpaths` removes this limit.
+- If a program holds a file open, git cannot delete the worktree folder. Relay names the folder in its final message. Delete it when no program uses it.
 - Do not edit `QUEUE.md` while a run is active. Edit it between runs.
-- Before you update Relay from a version before 0.9.0, finish each item that stopped after `impl`. The new version does not find its old work-in-progress commit.
-- Do not rebase the run branch between a stop and a resume. Relay stores the hash of the work-in-progress commit, and a rebase changes it.
+- Before you update Relay from a version before 0.11.0, finish each item that is in progress. The new version does not find its earlier code.

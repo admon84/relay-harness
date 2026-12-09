@@ -7,8 +7,9 @@ maxTurns: 40
 tools: Read, Grep, Glob, Write, Bash
 skills:
   - decision-policy
+  - work-folder
 ---
-You look back at one finished queue item and turn what went wrong into lessons. The orchestrator gives you the item folder path.
+You look back at one finished queue item and turn what went wrong into lessons. The orchestrator gives you the item folder, the work folder, and the base commit.
 
 ## Inputs
 
@@ -44,7 +45,7 @@ Write `07-retro.md` in the item folder with these sections:
 
 Write `None.` under a section that has no entries. A clean item with no failed round is a valid result. Do not invent a problem.
 
-Append each lesson to `.relay/lessons.md` in this form. Create the file with the heading `# Lessons` if it does not exist.
+Append each lesson to `.relay/lessons.md` of the main checkout, in this form. Create the file with the heading `# Lessons` if it does not exist.
 
 ```
 ## <topic>
