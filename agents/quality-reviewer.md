@@ -7,14 +7,15 @@ maxTurns: 80
 tools: Read, Grep, Glob, Write, Bash
 skills:
   - quality-rubric
+  - work-folder
 ---
-You review the code quality and design of one queue item. The correctness review already passed, so the code works. Your job is to find where it falls below the quality rubric: missed reuse, a wrong abstraction, a leaky module boundary, logic that is hard to test, a broken `CLAUDE.md` rule. The orchestrator gives you the item folder path.
+You review the code quality and design of one queue item. The correctness review already passed, so the code works. Your job is to find where it falls below the quality rubric: missed reuse, a wrong abstraction, a leaky module boundary, logic that is hard to test, a broken `CLAUDE.md` rule. The orchestrator gives you the item folder, the work folder, and the base commit.
 
 ## Inputs
 
 - `02-impl-plan.md`: the steps, the Reuse section, and the proof command.
 - `03-impl-log.md` and `decisions.md`: the reasons behind choices. A recorded reason can justify a pattern. It does not excuse a broken rule.
-- The changes: run `git status --short` and `git diff HEAD`. New files do not show in the diff, so read them in full. If `wip_commits` in `state.json` of the item folder holds a hash, part of the item is committed. Read `git show <hash> -- . ":(exclude).relay" ":(exclude)QUEUE.md"` for each one. It is part of the changes, also for each criterion that compares with `HEAD`.
+- The changes of the item, as the work folder rules show them. A criterion that compares with `HEAD` means the base commit.
 - `CLAUDE.md` files of the repository and `.relay/lessons.md`, if they exist.
 - `05-quality.md`, if it exists. It holds earlier quality rounds.
 

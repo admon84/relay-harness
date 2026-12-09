@@ -2,6 +2,20 @@
 
 Record each change to a prompt, and why. Start each entry with the plugin version and the date.
 
+## 0.11.0 - 2026-12-08 (worktrees, not released)
+
+No real run tested these changes. The design is in `docs/parallel-run-design.md`. Items still run one at a time.
+
+- Each item now changes code in its own git worktree. Unfinished and blocked code stays on an item branch, not in your working folder or in the stash. This is the base for parallel runs.
+- The new skill `work-folder` tells each item agent where to read and write. All item agents preload it. One shared text avoids seven copies.
+- The agents compare with the base commit of the item. The list `wip_commits` and the command `relay_state.py wip` are gone, because the item branch holds that code.
+- The new agent `relay:integration-checker` runs the proof command again if the run branch got new code while the item was in progress.
+- The plan writer reads `integration.md` and rewrites the plan for an item that did not fit the run branch. A second failure blocks the item.
+- The run skill takes a run lock, creates the worktrees, tests the main checkout after each agent, and integrates each item with `relay_worktree.py`. It no longer runs `git add -A` or `git stash`.
+- A new hook denies `Edit`, `Write`, and `NotebookEdit` of an item agent outside its work folder and item folder. A shell command can still write outside them.
+- The scripts and the hook have tests. A walk through the commands of the run skill without a model also passed.
+- The plugin version stays at 0.10.0 until the parallel run is complete.
+
 ## 0.10.0 - 2026-12-07 (project instructions)
 
 No real run tested these changes.

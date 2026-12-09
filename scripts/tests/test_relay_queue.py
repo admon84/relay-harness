@@ -375,12 +375,22 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("Café menu", self.path.read_bytes().decode("utf-8"))
 
 
+class ReopenTests(unittest.TestCase):
+    def test_reopen_takes_back_a_done_mark(self):
+        text = "- [~] A  <!-- id: a -->\n"
+        self.assertEqual(rq.reopen_item(rq.finish_item(text, "a", "done"), "a"), text)
+
+    def test_reopen_refuses_an_item_that_is_not_done(self):
+        with self.assertRaisesRegex(rq.QueueError, "cannot reopen"):
+            rq.reopen_item("- [~] A  <!-- id: a -->\n", "a")
+
+
 class FileLockTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.lock = self.root / rq.QUEUE_LOCK_FILE
+        self.lock = rq.lock_path(self.root, rq.QUEUE_LOCK_FILE)
 
     def test_a_held_lock_stops_a_second_holder_and_is_free_after(self):
         with rq.file_lock(self.lock):
@@ -390,10 +400,17 @@ class FileLockTests(unittest.TestCase):
         with rq.file_lock(self.lock, timeout=0):
             pass
 
-    def test_the_lock_file_is_ignored_by_git(self):
-        with rq.file_lock(self.lock):
-            pass
-        self.assertEqual((self.root / ".relay" / ".gitignore").read_text(encoding="utf-8"), "queue.lock\n")
+    def test_the_lock_is_in_the_git_folder(self):
+        (self.root / ".git").mkdir()
+        self.assertEqual(rq.lock_path(self.root, "x.lock"), self.root / ".git" / "relay" / "x.lock")
+
+    def test_the_lock_of_a_linked_worktree_is_in_its_own_git_folder(self):
+        (self.root / "real").mkdir()
+        (self.root / ".git").write_text("gitdir: real\n", encoding="utf-8")
+        self.assertEqual(rq.lock_path(self.root, "x.lock"), self.root / "real" / "relay" / "x.lock")
+
+    def test_without_git_the_lock_is_in_the_relay_folder(self):
+        self.assertEqual(rq.lock_path(self.root, "x.lock"), self.root / ".relay" / "x.lock")
 
     def test_concurrent_adds_keep_every_item(self):
         queue = self.root / "QUEUE.md"

@@ -15,8 +15,8 @@ import sys
 import tempfile
 import time
 import unicodedata
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -34,7 +34,7 @@ SLUG_WORDS = 5
 SLUG_MAX_CHARS = 40
 REPLACE_ATTEMPTS = 10
 REPLACE_RETRY_SECONDS = 0.05
-QUEUE_LOCK_FILE = Path(".relay") / "queue.lock"
+QUEUE_LOCK_FILE = "queue.lock"
 LOCK_TIMEOUT_SECONDS = 10.0
 LOCK_RETRY_SECONDS = 0.05
 
@@ -186,18 +186,25 @@ def start_item(text: str, line: int, today: date) -> tuple[str, Item]:
     return new_text, _find_by_line(parse_items(split_lines(new_text)), line)
 
 
-def finish_item(text: str, item_id: str, status: str) -> str:
+def _move_item(text: str, item_id: str, from_mark: str, to_mark: str, verb: str) -> str:
     lines = split_lines(text)
     matches = [item for item in parse_items(lines) if item.id == item_id]
     if not matches:
         raise QueueError(f"no item has the id {item_id}")
     item = matches[0]
-    if item.mark != "~":
-        raise QueueError(f"item {item_id} is {item.status}, so it cannot finish")
-    lines[item.first] = _rewrite_item_line(
-        lines[item.first], MARK_BY_FINISH_STATUS[status], item_id, blocked=status == "blocked"
-    )
+    if item.mark != from_mark:
+        raise QueueError(f"item {item_id} is {item.status}, so it cannot {verb}")
+    lines[item.first] = _rewrite_item_line(lines[item.first], to_mark, item_id, blocked=to_mark == "!")
     return "".join(lines)
+
+
+def finish_item(text: str, item_id: str, status: str) -> str:
+    return _move_item(text, item_id, "~", MARK_BY_FINISH_STATUS[status], "finish")
+
+
+def reopen_item(text: str, item_id: str) -> str:
+    """Take back a `done` mark whose commit failed."""
+    return _move_item(text, item_id, "x", "~", "reopen")
 
 
 def _detect_eol(text: str) -> str:
@@ -294,14 +301,16 @@ def write_text(path: Path, text: str) -> None:
         raise
 
 
-def ignore_in_folder(folder: Path, name: str) -> None:
-    """List `name` in the `.gitignore` of `folder`, to keep a run-time file out of every commit."""
-    gitignore = folder / ".gitignore"
-    text = read_queue(gitignore)
-    if name in text.splitlines():
-        return
-    separator = "" if not text or text.endswith("\n") else "\n"
-    write_text(gitignore, f"{text}{separator}{name}\n")
+def lock_path(root: Path, name: str) -> Path:
+    """Where a lock file of the project at `root` lives.
+
+    It is in the git folder, so that it never shows in the work tree: an untracked
+    file there can stop a later merge or branch switch. Without git, `.relay` holds it.
+    """
+    git = root / ".git"
+    if git.is_file():  # a linked worktree or a submodule names its git folder here
+        git = root / git.read_text(encoding="utf-8").removeprefix("gitdir:").strip()
+    return git / "relay" / name if git.is_dir() else root / ".relay" / name
 
 
 def _try_lock(handle: int) -> bool:
@@ -320,7 +329,7 @@ def file_lock(path: Path, timeout: float = LOCK_TIMEOUT_SECONDS) -> Iterator[Non
     """Hold an exclusive lock on `path` between processes.
 
     The operating system drops the lock when its process ends, so a crash cannot
-    leave a stale one. The file itself stays, and git ignores it.
+    leave a stale one. The file itself stays.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = os.open(path, os.O_RDWR | os.O_CREAT)
@@ -330,10 +339,19 @@ def file_lock(path: Path, timeout: float = LOCK_TIMEOUT_SECONDS) -> Iterator[Non
             if time.monotonic() >= deadline:
                 raise QueueError(f"another process held {path} for {timeout:g} seconds")
             time.sleep(LOCK_RETRY_SECONDS)
-        ignore_in_folder(path.parent, path.name)
         yield
     finally:
         os.close(handle)  # closing the file releases the lock
+
+
+def queue_lock(queue_file: Path) -> AbstractContextManager[None]:
+    return file_lock(lock_path(queue_file.resolve().parent, QUEUE_LOCK_FILE))
+
+
+def update_queue(path: Path, change: Callable[[str], str]) -> None:
+    """Apply `change` to the queue file while holding the queue lock."""
+    with queue_lock(path):
+        write_text(path, change(read_queue(path)))
 
 
 def print_json(value: object) -> None:
@@ -409,7 +427,7 @@ def run(args: argparse.Namespace) -> None:
         # Standard input is read first, so that a slow writer does not hold the lock.
         if args.command == "add" and args.text == "-":
             args.text = sys.stdin.read()
-        with file_lock(args.file.resolve().parent / QUEUE_LOCK_FILE):
+        with queue_lock(args.file):
             _change(args)
 
 

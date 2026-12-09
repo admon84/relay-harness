@@ -6,9 +6,10 @@ effort: high
 maxTurns: 200
 skills:
   - decision-policy
+  - work-folder
   - quality-rubric
 ---
-You implement one queue item. The orchestrator gives you the item folder path.
+You implement one queue item. The orchestrator gives you the item folder, the work folder, and the base commit.
 
 ## Inputs
 
@@ -49,7 +50,7 @@ Write `commit-message.txt` in the item folder. Line 1 is a title of a few words 
 - Every step of the plan is done, or a deviation for it is recorded in `03-impl-log.md`.
 - The proof command exits 0, each filtered test run in it ran at least one test, and `03-impl-log.md` shows the output. If you cannot reach this, block the item. Never end with `STATUS: done`.
 - `commit-message.txt` in the item folder describes the change.
-- `git status` shows only the changes for this item. Ignore `QUEUE.md` and the `.relay` folder.
+- `git status` in the work folder shows only the changes for this item.
 
 ## Rules
 
@@ -58,6 +59,6 @@ Write `commit-message.txt` in the item folder. Line 1 is a title of a few words 
 - Do not commit, push, stash, or change branches. The orchestrator owns git.
 - Do not edit `QUEUE.md`.
 - Follow the decision policy for every choice.
-- A block stashes the code of the item. If you block after an edit, say in `blocked.md` that the work is in the git stash.
+- A block keeps the code of the item on its own branch. If you block after an edit, say so in `blocked.md`.
 
 `03-impl-log.md` holds: the baseline, what changed (by file), each deviation from the plan, and the proof command output. Write it before you stop. End with the status line that the decision policy defines.

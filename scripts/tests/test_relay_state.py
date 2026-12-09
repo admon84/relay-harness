@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from datetime import datetime
 from io import StringIO
 from pathlib import Path
@@ -14,6 +15,9 @@ import relay_queue as rq  # noqa: E402
 import relay_state as hs  # noqa: E402
 
 AFTER_IMPL = hs.ItemState(completed=("brief", "plan", "impl"))
+FINISHED = hs.ItemState(
+    completed=hs.DONE_STAGES, review=hs.LoopState(("pass",)), quality=hs.LoopState(("pass",))
+)
 
 
 def review(state, result):
@@ -182,10 +186,6 @@ class RetryTests(unittest.TestCase):
         )
         self.assertEqual(hs.reset_for_retry(state), hs.ItemState(("brief", "plan")))
 
-    def test_retry_keeps_the_work_in_progress_commits(self):
-        state = hs.ItemState(("brief", "plan", "impl"), wip_commits=("abc",))
-        self.assertEqual(hs.reset_for_retry(state).wip_commits, ("abc",))
-
     def test_item_blocked_at_the_brief_restarts_at_the_brief(self):
         self.assertEqual(stage_of(hs.reset_for_retry(hs.ItemState())), "brief")
 
@@ -207,6 +207,31 @@ class RetryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             hs.archive_blocked_note(Path(name))
             self.assertEqual(list(Path(name).iterdir()), [])
+
+
+class IntegrationFailureTests(unittest.TestCase):
+    def test_the_first_failure_runs_the_item_again_from_the_plan(self):
+        state = hs.record_integration_failure(FINISHED, "check-failed")
+        self.assertEqual(state, hs.ItemState(("brief",), integration_failures=("check-failed",)))
+        self.assertEqual(stage_of(state), "plan")
+
+    def test_the_second_failure_blocks_the_item(self):
+        again = replace(FINISHED, integration_failures=("conflict",))
+        step = hs.next_step(hs.record_integration_failure(again, "check-failed"))
+        self.assertEqual(step.stage, "blocked")
+        self.assertIn("conflict, check-failed", step.reason)
+
+    def test_a_blocked_integration_keeps_the_stages_that_ran_in_the_timeline(self):
+        state = replace(FINISHED, integration_failures=("conflict", "conflict"))
+        self.assertEqual([entry["stage"] for entry in hs.stage_timeline(state)], list(hs.STAGES))
+
+    def test_only_a_finished_item_can_fail_integration(self):
+        with self.assertRaises(hs.StateError):
+            hs.record_integration_failure(AFTER_IMPL, "conflict")
+
+    def test_retry_clears_the_failures(self):
+        state = replace(FINISHED, integration_failures=("conflict", "conflict"))
+        self.assertEqual(hs.reset_for_retry(state).integration_failures, ())
 
 
 class RemainingStagesTests(unittest.TestCase):
@@ -243,10 +268,10 @@ class StateFileTests(unittest.TestCase):
         self.assertEqual(state.review, hs.LoopState(("fail", "pass"), 1))
         self.assertEqual(state.quality, hs.LoopState())
         self.assertEqual(stage_of(state), "quality")
-        self.assertEqual(state.wip_commits, ())
+        self.assertEqual(state.integration_failures, ())
 
-    def test_work_in_progress_commits_round_trip(self):
-        state = hs.ItemState(wip_commits=("abc", "def"))
+    def test_integration_failures_round_trip(self):
+        state = hs.ItemState(integration_failures=("conflict",))
         hs.write_state(self.folder, state)
         self.assertEqual(hs.read_state(self.folder), state)
 
@@ -613,6 +638,16 @@ class RunSkillContractTests(unittest.TestCase):
             self.skill_text(),
         )
 
+    def test_integration_check_agent_has_the_name_that_the_skill_and_the_dry_run_use(self):
+        self.assertTrue((self.ROOT / "agents" / f"{hs.INTEGRATION_CHECK_AGENT}.md").is_file())
+        self.assertIn(f"relay:{hs.INTEGRATION_CHECK_AGENT}", self.skill_text())
+
+    def test_every_stage_agent_loads_the_work_folder_rules(self):
+        for name in (*hs.AGENT_BY_STAGE.values(), hs.INTEGRATION_CHECK_AGENT):
+            with self.subTest(agent=name):
+                agent = (self.ROOT / "agents" / f"{name}.md").read_text(encoding="utf-8")
+                self.assertIn("  - work-folder", agent.splitlines())
+
     def test_hook_agent_has_the_name_that_the_skill_and_the_dry_run_use(self):
         self.assertTrue((self.ROOT / "agents" / f"{hs.HOOK_AGENT}.md").is_file())
         self.assertIn(f"relay:{hs.HOOK_AGENT}", self.skill_text())
@@ -658,11 +693,10 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(shown["commit"], "abc123")
         self.assertEqual((shown["quality_reviews"], shown["refactor_rounds"]), (["regressed", "pass"], 1))
 
-    def test_wip_appends_each_commit(self):
-        folder = str(self.folder)
-        self.assertEqual(self.call("wip", folder, "abc")[0], 0)
-        self.assertEqual(self.call("wip", folder, "def")[0], 0)
-        self.assertEqual(json.loads(self.call("show", folder)[1])["wip_commits"], ["abc", "def"])
+    def test_integration_command_sends_the_item_back_to_the_plan(self):
+        hs.write_state(self.folder, FINISHED)
+        self.assertEqual(self.call("integration", str(self.folder), "conflict")[0], 0)
+        self.assertEqual(json.loads(self.call("next", str(self.folder))[1])["stage"], "plan")
 
     def test_message_prints_only_the_message_on_stdout(self):
         self.folder.mkdir(parents=True)
@@ -765,7 +799,8 @@ class RunLockTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.lock = Path(temp.name) / hs.RUN_LOCK_FILE
+        self.root = Path(temp.name)
+        self.lock = rq.lock_path(self.root, hs.RUN_LOCK_FILE)
 
     def test_a_second_owner_is_refused_and_the_same_owner_is_not(self):
         hs.acquire_run_lock(self.lock, "first", self.NOW)
@@ -788,7 +823,7 @@ class RunLockTests(unittest.TestCase):
         self.assertTrue(hs.release_run_lock(self.lock, None))
 
     def test_commands_take_and_release_the_lock(self):
-        queue = str(self.lock.parent.parent / "QUEUE.md")
+        queue = str(self.root / "QUEUE.md")
         out = StringIO()
         with redirect_stdout(out):
             self.assertEqual(hs.main(["lock", "--queue", queue, "--owner", "first"]), 0)
