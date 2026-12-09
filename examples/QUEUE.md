@@ -6,9 +6,16 @@ notes here.
 
 Items run from top to bottom. Put an item after the items that it needs.
 
+An indented line that starts with "relay:" sets an option of its item. The
+usage document of Relay lists the options.
+
 - [ ] Add a dark mode toggle to the settings page
       Save the choice in local storage. Follow the system theme by default.
       The toggle must work without a page reload.
+- [ ] Add debug logging to the export date filter
+      relay: profile=quick
+      relay: pause=after
+      Log the filter values and the row count before and after filtering.
 - [ ] Fix: the export button ignores the date filter
       Repro: set a filter, click Export. The CSV holds all rows.
       Expected: the CSV holds only the rows that match the filter.
@@ -16,7 +23,11 @@ Items run from top to bottom. Put an item after the items that it needs.
       25 rows for each page. Keep the page number in the URL query string.
       Do not change the API. Page in the browser.
 - [ ] Show the export row count in the export dialog
+      relay: group=export-polish
       Depends on the date filter fix above. Show "N rows will be exported".
+- [ ] Align the export dialog buttons
+      relay: group=export-polish
+      Put Cancel and Export on one row, with Export on the right.
 
 ## Done
 

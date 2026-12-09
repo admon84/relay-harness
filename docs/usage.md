@@ -176,13 +176,101 @@ An item is a checkbox line, with indented detail lines under it. Make sure that 
 
 Relay chooses the recommended option for every open question. A vague item gives you a result that fits the words but not your idea. Relay blocks an item only when each reading gives a different product, or when it needs a secret.
 
+## Item options
+
+An option changes how Relay runs one item. Write it as an indented line under the item:
+
+```markdown
+- [ ] Add debug logging to the export date filter
+      relay: profile=quick
+      relay: pause=after
+      Log the filter values and the row count before and after filtering.
+```
+
+| Key | Values | Default | Effect |
+|---|---|---|---|
+| `profile` | `full`, `quick`, `review` | `full` | Selects the stages of the item |
+| `target` | a branch name | none | The branch that a `review` item reads |
+| `pause` | `after` | no pause | The run starts no item after this one |
+| `group` | a name | none | Items with the same name share one run of the late stages |
+
+Each option line holds one `key=value` pair. Relay removes the option lines from the text that the agents read. An unknown key, a bad value, a repeated key, or an empty value is an error. A `relay:` line that belongs to no item is also an error, for example after a blank line. An error stops the run before its first item, so a typing error never starts the wrong stages.
+
+To add an item with options, edit `QUEUE.md`, or give `/relay:add` a flag:
+
+| Flag | Option |
+|---|---|
+| `--quick` | `profile=quick` |
+| `--pause` | `pause=after` |
+| `--group <name>` | `group=<name>` |
+| `--review <branch>` | `profile=review` and `target=<branch>` |
+
+Relay reads the options when an item starts, and the item keeps them until it ends. If you edit them during that time, the final message warns you. A retry of a blocked item reads the queue again.
+
+### Quick items
+
+| Profile | Stages |
+|---|---|
+| `full` | brief, plan, implementation, review, quality, test guide, retro |
+| `quick` | implementation, test guide |
+| `review` | branch review |
+
+No second agent tests a `quick` item. The implementer runs the proof command and reports the result. Use `quick` only for a change that you will read or run yourself. The run report lists each quick item under `Not reviewed`.
+
+If your `After run` step merges the run branch, a `quick` commit reaches the target branch without a review. If you do not want that, tell the step to skip the merge for such a report.
+
+A quick item has no plan, so Relay does not know its files before it writes them. Its code waits for the earlier items, and the code of the later items waits for it.
+
+### Review items
+
+A `review` item reads the branch of another person and changes no code:
+
+```markdown
+- [ ] Review the export fix of Sam
+      relay: profile=review
+      relay: target=feature/export-fix
+      Look at the date handling in particular.
+```
+
+The target is a local branch or a remote branch such as `origin/feature/export-fix`. Relay does not fetch it, so fetch it first. If the branch does not exist, the item is blocked.
+
+The findings are in `.relay/items/<id>/08-branch-review.md`. Relay does not post them or send a message. The agent reads the branch through git. It is told not to run code from that branch, but this is an instruction, not a technical barrier.
+
+### Pause after an item
+
+`pause=after` ends the run after this item, whether the item is done, blocked, or stopped. Items that already started finish. A later item can need the result, for example the log output of a quick item:
+
+1. Run the app as the test guide says.
+2. Save the output to a file that git ignores.
+3. Add the path of that file to the details of the later item.
+4. Run `/relay:run`.
+
+If the output can hold a secret, do not save it under `.relay/`. Relay commits that folder.
+
+### Groups
+
+A group moves the test guide and the retro to the end of a batch:
+
+```markdown
+- [ ] Rename the export button label
+      relay: group=export-polish
+- [ ] Align the export dialog buttons
+      relay: group=export-polish
+```
+
+The items of a group must be next to each other in the queue. Each item still gets its own commit, and the commit reaches the run branch after the quality review. The item stays `[~]` until the whole group is on the run branch. Then Relay writes each test guide and retro, marks the items `[x]`, and commits those records.
+
+A late retro sees the whole batch, but its lesson cannot warn the later items of the same group. Use a group only for items that do not need the lessons of each other.
+
+If a run ends before the group is complete, the report lists the items under `Waiting for their group`. The next run continues them.
+
 ## Run the queue
 
 | Command | Effect |
 |---|---|
 | `/relay:run` | Process every queued item. |
 | `/relay:run --max 3` | Stop after 3 items. |
-| `/relay:run --dry-run` | Print the stages, models, and hook points. Change nothing. |
+| `/relay:run --dry-run` | Print the stages, models, and hook points, and the option errors. Change nothing. |
 | `/relay:run --stop-after plan` | Stop each item after the brief and plan, so that you can read them first. Use `brief` or `impl` for other stop points. |
 | `/relay:status` | Show the queue and the next stage of each item. |
 | `/relay:clean` | Move all done items out of `QUEUE.md` into `.relay/queue-archive.md`. |
@@ -257,7 +345,7 @@ One run can work in a project at a time. A run that crashed keeps its lock. If a
 | Marker | Meaning | Set by |
 |---|---|---|
 | `[ ]` | Queued | You |
-| `[~]` | In progress, or stopped with `--stop-after` | Relay |
+| `[~]` | In progress, stopped with `--stop-after`, or waiting for its group | Relay |
 | `[x]` | Ready for your manual test | Relay |
 | `[!]` | Blocked, and it needs an answer from you | Relay |
 
