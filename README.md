@@ -138,7 +138,7 @@ These parts are not tested on a real item:
 - the 0.9.0 commit messages, and the review of a work-in-progress commit by its stored hash
 - the current layout of the status panel, in a terminal or in Claude Desktop
 - the project instructions of 0.10.0, and the status panel during their steps
-- the worktrees, the integration, and the write guard of 0.11.0 in a real run
+- the integration checker, a conflict, a refusal by the write guard, and a blocked or stopped item in the worktrees of 0.11.0 (one real run covered two items that went through without a problem)
 - the install from GitHub
 - macOS and Linux
 

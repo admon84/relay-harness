@@ -4,7 +4,11 @@ Record each change to a prompt, and why. Start each entry with the plugin versio
 
 ## 0.11.0 - 2026-12-08 (worktrees, not released)
 
-No real run tested these changes. The design is in `docs/parallel-run-design.md`. Items still run one at a time.
+One real run tested the normal path of these changes. The design is in `docs/parallel-run-design.md`. Items still run one at a time.
+
+- A real run on 2026-12-09 used a scratch repository with two small items. Both items reached `[x]`, each with one commit on the run branch. The run took 7.4 minutes and cost $2.31. It left no worktree and no run lock, and no agent wrote outside its work folder.
+- That run did not cover the integration checker, a conflict, a fix round, a blocked item, a stopped item, or a refusal by the write guard.
+- `land` now refuses an item that `prepare` did not move onto the run branch, or that changed after `prepare`. Before, `land` marked such an item done and committed only the records. A unit test covers both cases.
 
 - Each item now changes code in its own git worktree. Unfinished and blocked code stays on an item branch, not in your working folder or in the stash. This is the base for parallel runs.
 - The new skill `work-folder` tells each item agent where to read and write. All item agents preload it. One shared text avoids seven copies.

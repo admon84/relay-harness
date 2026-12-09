@@ -51,6 +51,7 @@ class Record:
     base: str  # the commit that the item commits start after
     moved: bool = False  # the run branch moved since the item started, so the result needs a test
     ready: bool = False  # the included files are copied and the setup command passed
+    prepared: str = ""  # the item branch commit that `prepare` moved onto the run branch
 
 
 def _run(command: list[str], cwd: Path, stdin: str | None = None) -> subprocess.CompletedProcess:
@@ -348,7 +349,7 @@ def prepare(root: Path, item_id: str, run_branch: str) -> dict:
         _note_conflict(root, item_id, branch, run_branch, conflicts)
         return {"outcome": "conflict", "files": conflicts}
     moved = record.moved or _code_differs(root, record.base, tip)
-    _write_record(path, replace(record, base=tip, moved=moved))
+    _write_record(path, replace(record, base=tip, moved=moved, prepared=_commit_id(path, "HEAD")))
     return {"outcome": "ready", "needs_check": moved}
 
 
@@ -376,6 +377,8 @@ def land(root: Path, item_id: str, run_branch: str) -> dict:
     path = _require_worktree(root, item_id)
     branch = _item_branch(path, item_id)
     record = _read_record(path)
+    if record.prepared != _commit_id(path, "HEAD"):
+        raise WorktreeError(f"item {item_id} was not prepared, or changed after it was prepared. Prepare it again")
     tip = _commit_id(root, run_branch)
     if record.base != tip or _git(root, "merge-base", "--is-ancestor", tip, branch, allow=(1,)).returncode:
         raise WorktreeError(f"{run_branch} moved since item {item_id} was prepared. Prepare it again")
