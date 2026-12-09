@@ -13,6 +13,7 @@ import json
 import re
 import sys
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 
 import relay_instructions as ri
@@ -21,6 +22,7 @@ import relay_queue as rq
 STATE_FILE = "state.json"
 ITEMS_DIR = Path(".relay") / "items"
 PAUSE_FILE = Path(".relay") / "PAUSE"
+RUN_LOCK_FILE = Path(".relay") / "RUN.lock"
 MAX_FIX_ROUNDS = 2
 PRE_REVIEW_STAGES = ("brief", "plan", "impl")
 POST_REVIEW_STAGES = ("test_guide", "retro")
@@ -238,17 +240,8 @@ def request_pause(flag: Path) -> None:
     an item, so the flag is listed in `.relay/.gitignore` to keep it out of the
     item commit.
     """
-    _ignore_in_folder(flag.parent, flag.name)
+    rq.ignore_in_folder(flag.parent, flag.name)
     rq.write_text(flag, "")
-
-
-def _ignore_in_folder(folder: Path, name: str) -> None:
-    gitignore = folder / ".gitignore"
-    text = rq.read_queue(gitignore)
-    if name in text.splitlines():
-        return
-    separator = "" if not text or text.endswith("\n") else "\n"
-    rq.write_text(gitignore, f"{text}{separator}{name}\n")
 
 
 def clear_pause(flag: Path) -> bool:
@@ -261,6 +254,46 @@ def clear_pause(flag: Path) -> bool:
         return False
     flag.unlink()
     return True
+
+
+def _lock_holder(lock: Path) -> dict | None:
+    if not lock.exists():
+        return None
+    try:
+        holder = json.loads(lock.read_bytes().decode("utf-8"))
+        return {"owner": str(holder["owner"]), "started": str(holder["started"])}
+    except (ValueError, TypeError, KeyError) as error:
+        raise StateError(f"cannot read {lock}: {error}. If no run is active, run `state unlock --force`") from error
+
+
+def acquire_run_lock(lock: Path, owner: str, now: datetime) -> None:
+    """Allow one run in a repository at a time. The same owner can take its lock again.
+
+    A run spans many script calls, so the lock is a file and not a process lock.
+    A run that crashed leaves it, and only the user can tell that it is dead.
+    """
+    with rq.file_lock(lock.with_name(f"{lock.name}.guard")):
+        holder = _lock_holder(lock)
+        if holder and holder["owner"] != owner:
+            raise StateError(
+                f"a run that started at {holder['started']} holds {lock}."
+                " If that run is not active, run `relay-script state unlock --force`"
+            )
+        if holder:
+            return
+        rq.ignore_in_folder(lock.parent, lock.name)
+        rq.write_text(lock, json.dumps({"owner": owner, "started": now.isoformat(timespec="seconds")}) + "\n")
+
+
+def release_run_lock(lock: Path, owner: str | None) -> bool:
+    """Remove the lock of `owner`, or any lock if `owner` is None. Return whether a lock was removed."""
+    with rq.file_lock(lock.with_name(f"{lock.name}.guard")):
+        if not lock.exists():
+            return False
+        if owner is not None and _lock_holder(lock)["owner"] != owner:
+            raise StateError(f"another run holds {lock}")
+        lock.unlink()
+        return True
 
 
 def remaining_stages(state: ItemState) -> list[str]:
@@ -620,6 +653,14 @@ def build_parser() -> argparse.ArgumentParser:
     pause = commands.add_parser("pause", help="ask the active run to stop after its current item")
     pause.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
     pause.add_argument("--clear", action="store_true", help="remove the request and print whether there was one")
+    lock = commands.add_parser("lock", help="take the run lock, so that a second run cannot start")
+    lock.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
+    lock.add_argument("--owner", required=True, help="the session id of the run")
+    unlock = commands.add_parser("unlock", help="release the run lock")
+    unlock.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
+    holder = unlock.add_mutually_exclusive_group(required=True)
+    holder.add_argument("--owner", help="the session id of the run")
+    holder.add_argument("--force", action="store_true", help="remove the lock of a run that is not active")
     status = commands.add_parser("status", help="print the queue and stage progress as JSON; changes nothing")
     status.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
     status.add_argument("--items", default="", help="comma-separated item ids of this run")
@@ -656,6 +697,12 @@ def run(args: argparse.Namespace) -> None:
         else:
             request_pause(flag)
             rq.print_json({"pause_requested": True})
+    elif args.command == "lock":
+        acquire_run_lock(_project_root(args.queue) / RUN_LOCK_FILE, args.owner, datetime.now())
+    elif args.command == "unlock":
+        # --force and --owner exclude each other, so a forced release has no owner.
+        released = release_run_lock(_project_root(args.queue) / RUN_LOCK_FILE, args.owner)
+        rq.print_json({"released": released})
     else:
         run_item_command(args)
 

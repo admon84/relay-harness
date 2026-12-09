@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""Create, integrate, and remove the git worktree of a Relay item.
+
+Each item works in its own worktree on its own branch, and arrives on the run
+branch as one commit. Integration has two commands, `prepare` and `land`, because
+an agent tests the combined code between them.
+
+An error means that the repository is not in a state that Relay can act on. A
+problem of the item itself (a conflict, a forbidden change) is an `outcome`.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+
+import relay_queue as rq
+import relay_state as rs
+
+WORKTREES_DIR = Path(".claude") / "worktrees"
+INCLUDE_FILE = ".worktreeinclude"
+CONFIG_FILE = Path(".relay") / "config.json"
+LESSONS_FILE = Path(".relay") / "lessons.md"
+# Kept in the git folder of the worktree, so that it is never committed and goes away with the worktree.
+RECORD_FILE = "relay-worktree.json"
+PROTECTED_BRANCHES = ("main", "master")
+# Only the orchestrator writes these, in the main checkout.
+RECORD_PATHS = (rq.DEFAULT_QUEUE_FILE, ".relay")
+OUTSIDE_RECORDS = (".", *(f":(exclude){path}" for path in RECORD_PATHS))
+SHORT_ID_LENGTH = 8
+ERROR_OUTPUT_LINES = 20
+
+_ITEM_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+
+
+class WorktreeError(Exception):
+    """A step that Relay cannot do safely. The message is for the user."""
+
+
+@dataclass(frozen=True)
+class Record:
+    base: str  # the commit that the item commits start after
+    moved: bool = False  # the run branch moved since the item started, so the result needs a test
+    ready: bool = False  # the included files are copied and the setup command passed
+
+
+def _run(command: list[str], cwd: Path, stdin: str | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        command, cwd=cwd, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace"
+    )
+
+
+def _failure(label: str, result: subprocess.CompletedProcess) -> WorktreeError:
+    output = (result.stderr.strip() or result.stdout.strip()).splitlines()[-ERROR_OUTPUT_LINES:]
+    return WorktreeError(f"{label} failed with code {result.returncode}:\n" + "\n".join(output))
+
+
+def _git(cwd: Path, *args: str, stdin: str | None = None, allow: tuple[int, ...] = ()) -> subprocess.CompletedProcess:
+    """Run git. An exit code that is not 0 and not in `allow` is an error."""
+    result = _run(["git", *args], cwd, stdin)
+    if result.returncode not in (0, *allow):
+        raise _failure(f"git {' '.join(args)}", result)
+    return result
+
+
+def _git_line(cwd: Path, *args: str) -> str:
+    return _git(cwd, *args).stdout.strip()
+
+
+def _git_paths(cwd: Path, *args: str, stdin: str | None = None, allow: tuple[int, ...] = ()) -> list[str]:
+    """The paths from a git command that ends each one with NUL (`-z`)."""
+    return [path for path in _git(cwd, *args, stdin=stdin, allow=allow).stdout.split("\0") if path.strip()]
+
+
+def _commit_id(cwd: Path, revision: str) -> str:
+    return _git_line(cwd, "rev-parse", "--verify", f"{revision}^{{commit}}")
+
+
+def _has_staged_changes(cwd: Path) -> bool:
+    return _git(cwd, "diff", "--cached", "--quiet", allow=(1,)).returncode == 1
+
+
+def worktree_path(root: Path, item_id: str) -> Path:
+    """A short folder name, because Windows limits the length of a whole path."""
+    short_id = hashlib.sha1(item_id.encode("utf-8")).hexdigest()[:SHORT_ID_LENGTH]
+    return root.resolve() / WORKTREES_DIR / f"relay-{short_id}"
+
+
+def _registered_worktrees(root: Path) -> set[Path]:
+    lines = _git(root, "worktree", "list", "--porcelain").stdout.splitlines()
+    return {Path(line.removeprefix("worktree ")).resolve() for line in lines if line.startswith("worktree ")}
+
+
+def _require_worktree(root: Path, item_id: str) -> Path:
+    path = worktree_path(root, item_id)
+    if path not in _registered_worktrees(root) or not path.is_dir():
+        raise WorktreeError(f"item {item_id} has no worktree at {path}")
+    return path
+
+
+def _item_branch(path: Path, item_id: str) -> str:
+    """The branch of a worktree. An agent or a stopped rebase can leave another HEAD."""
+    branch = _git_line(path, "branch", "--show-current")
+    if not (branch.startswith("relay/item-") and re.search(rf"/{re.escape(item_id)}(-\d+)?$", branch)):
+        raise WorktreeError(f"{path} is on `{branch or 'a detached HEAD'}`, not on the branch of item {item_id}")
+    return branch
+
+
+def _record_path(path: Path) -> Path:
+    return Path(_git_line(path, "rev-parse", "--absolute-git-dir")) / RECORD_FILE
+
+
+def _read_record(path: Path) -> Record:
+    record = _record_path(path)
+    try:
+        return Record(**json.loads(record.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError) as error:
+        raise WorktreeError(f"cannot read {record}: {error}. Remove the worktree {path} and start again") from error
+
+
+def _write_record(path: Path, record: Record) -> None:
+    rq.write_text(_record_path(path), json.dumps(asdict(record)) + "\n")
+
+
+def _require_run_branch(branch: str) -> None:
+    if branch in PROTECTED_BRANCHES:
+        raise WorktreeError(f"Relay never commits to {branch}")
+
+
+def _exclude_worktrees(root: Path) -> None:
+    git_dir = Path(_git_line(root, "rev-parse", "--git-common-dir"))
+    exclude = root / git_dir / "info" / "exclude"
+    pattern = f"/{WORKTREES_DIR.as_posix()}/"
+    text = rq.read_queue(exclude)
+    if pattern in text.splitlines():
+        return
+    separator = "" if not text or text.endswith("\n") else "\n"
+    rq.write_text(exclude, f"{text}{separator}{pattern}\n")
+
+
+def _free_branch(root: Path, run_id: str, item_id: str) -> str:
+    """A retried item gets a new branch, because the old one keeps the earlier try."""
+    base = f"relay/item-{run_id}/{item_id}"
+    taken = set(_git(root, "branch", "--list", f"{base}*", "--format=%(refname:short)").stdout.split())
+    candidate, count = base, 1
+    while candidate in taken:
+        count += 1
+        candidate = f"{base}-{count}"
+    return candidate
+
+
+def included_files(root: Path) -> list[str]:
+    """The files that `.worktreeinclude` names and that git ignores.
+
+    A file that git does not ignore is left out, because the item commit would take it.
+    """
+    if not (root / INCLUDE_FILE).is_file():
+        return []
+    named = _git_paths(root, "ls-files", "-z", "--others", "--ignored", f"--exclude-from={INCLUDE_FILE}")
+    candidates = [path for path in named if not path.startswith(f"{WORKTREES_DIR.as_posix()}/")]
+    if not candidates:
+        return []
+    stdin = "".join(f"{path}\0" for path in candidates)
+    return _git_paths(root, "check-ignore", "-z", "--stdin", stdin=stdin, allow=(1,))
+
+
+def _copy_included(root: Path, path: Path) -> None:
+    for name in included_files(root):
+        target = path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / name, target)
+
+
+def read_setup_command(root: Path) -> str | None:
+    config = root / CONFIG_FILE
+    if not config.exists():
+        return None
+    try:
+        data = json.loads(config.read_text(encoding="utf-8-sig"))
+    except ValueError as error:
+        raise WorktreeError(f"cannot read {config}: {error}") from error
+    command = data.get("setup_command") if isinstance(data, dict) else None
+    if command is not None and not isinstance(command, str):
+        raise WorktreeError(f"{config}: setup_command must be a string")
+    return command
+
+
+def _run_setup(root: Path, path: Path) -> None:
+    command = read_setup_command(root)
+    if not command:
+        return
+    shell = shutil.which("sh")  # the same shell on every system, as for the proof command
+    if not shell:
+        raise WorktreeError("setup_command needs `sh` on PATH")
+    result = _run([shell, "-c", command], path)
+    if result.returncode:
+        raise _failure(f"setup_command in {path}", result)
+
+
+def create(root: Path, item_id: str, run_id: str, run_branch: str) -> dict:
+    """Make the worktree of an item, or return the one that an earlier run left."""
+    _require_run_branch(run_branch)
+    path = worktree_path(root, item_id)
+    if path not in _registered_worktrees(root):
+        if path.exists():
+            raise WorktreeError(f"{path} exists and is not a worktree")
+        _exclude_worktrees(root)
+        branch = _free_branch(root, run_id, item_id)
+        tip = _commit_id(root, run_branch)
+        _git(root, "worktree", "add", "-b", branch, str(path), tip)
+        _write_record(path, Record(base=tip))
+    elif not path.is_dir():
+        raise WorktreeError(f"git lists a worktree at {path}, but the folder is gone. Run `git worktree prune`")
+    branch = _item_branch(path, item_id)
+    record = _read_record(path)
+    if not record.ready:
+        _copy_included(root, path)
+        _run_setup(root, path)
+        _write_record(path, replace(record, ready=True))
+    return {"path": str(path), "branch": branch}
+
+
+def _commit_all(root: Path, path: Path, item_id: str, wip: bool) -> str | None:
+    _git(path, "add", "-A")
+    if not _has_staged_changes(path):
+        return None
+    _git(path, "commit", "-F", "-", stdin=_commit_message(root, item_id, wip))
+    return _git_line(path, "rev-parse", "--short", "HEAD")
+
+
+def _commit_message(root: Path, item_id: str, wip: bool = False) -> str:
+    message, warning = rs.commit_message(root / rs.ITEMS_DIR / item_id, wip)
+    if warning:
+        print(f"relay_worktree.py: warning: {warning}", file=sys.stderr)
+    return message
+
+
+def save(root: Path, item_id: str, wip: bool = False) -> dict:
+    """Commit the code of an item on its own branch, for an item that stops or blocks."""
+    path = _require_worktree(root, item_id)
+    _item_branch(path, item_id)
+    return {"commit": _commit_all(root, path, item_id, wip)}
+
+
+def _require_clean_checkout(root: Path, run_branch: str) -> None:
+    _require_run_branch(run_branch)
+    current = _git_line(root, "branch", "--show-current")
+    if current != run_branch:
+        raise WorktreeError(f"the main checkout is on `{current or 'a detached HEAD'}`, not on {run_branch}")
+    changed = _git(root, "status", "--porcelain", "--", *OUTSIDE_RECORDS).stdout.rstrip()
+    if changed:
+        raise WorktreeError(f"the main checkout has changes outside {' and '.join(RECORD_PATHS)}:\n{changed}")
+    if _has_staged_changes(root):
+        raise WorktreeError("the main checkout has staged changes, and the item commit would take them")
+
+
+def _forbidden_changes(path: Path, base: str) -> list[str]:
+    """The Relay records that any item commit touches, also if a later commit undid the change."""
+    changed = _git_paths(
+        path, "log", "-z", "--format=", "--name-only", "--no-renames", f"{base}..HEAD", "--", *RECORD_PATHS
+    )
+    return sorted({name.strip("\n") for name in changed})
+
+
+def _rebase(path: Path, onto: str, base: str) -> list[str]:
+    """Move the item commits onto `onto`. On a conflict, undo the rebase and return the files.
+
+    The options stop a user setting from resolving a conflict, using the stash,
+    or moving another branch.
+    """
+    options = ("-c", "rerere.enabled=false", "-c", "rebase.autoStash=false", "-c", "rebase.updateRefs=false")
+    result = _run(["git", *options, "rebase", "--onto", onto, base], path)
+    if result.returncode == 0:
+        return []
+    conflicts = _git_paths(path, "diff", "-z", "--name-only", "--diff-filter=U")
+    _git(path, "rebase", "--abort", allow=(128,))  # 128: the rebase failed before it started
+    if not conflicts:
+        raise _failure(f"git rebase in {path}", result)
+    return conflicts
+
+
+def prepare(root: Path, item_id: str, run_branch: str) -> dict:
+    """Commit the item code and move it onto the tip of the run branch."""
+    _require_clean_checkout(root, run_branch)
+    path = _require_worktree(root, item_id)
+    _item_branch(path, item_id)
+    record = _read_record(path)
+    _commit_all(root, path, item_id, wip=False)
+    forbidden = _forbidden_changes(path, record.base)
+    if forbidden:
+        return {"outcome": "refused", "files": forbidden}
+    tip = _commit_id(root, run_branch)
+    conflicts = _rebase(path, tip, record.base)
+    if conflicts:
+        return {"outcome": "conflict", "files": conflicts}
+    moved = record.moved or record.base != tip
+    _write_record(path, replace(record, base=tip, moved=moved))
+    return {"outcome": "ready", "needs_check": moved}
+
+
+def _record_files(root: Path, item_id: str) -> list[str]:
+    names = (rq.DEFAULT_QUEUE_FILE, (rs.ITEMS_DIR / item_id).as_posix(), LESSONS_FILE.as_posix())
+    return [
+        name
+        for name in names
+        if (root / name).exists() and _git(root, "check-ignore", "-q", name, allow=(1,)).returncode == 1
+    ]
+
+
+def _undo_squash(root: Path, code: list[str], records: list[str]) -> None:
+    """Return the main checkout to its state before the squash. The records keep their content."""
+    if code:
+        _git(root, "--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", *code)
+    staged = _git_paths(root, "--literal-pathspecs", "diff", "--cached", "-z", "--name-only", "--", *records)
+    if staged:
+        _git(root, "--literal-pathspecs", "restore", "--staged", "--", *staged)
+
+
+def land(root: Path, item_id: str, run_branch: str) -> dict:
+    """Squash a prepared item into one commit on the run branch, with its records."""
+    _require_clean_checkout(root, run_branch)
+    path = _require_worktree(root, item_id)
+    branch = _item_branch(path, item_id)
+    record = _read_record(path)
+    tip = _commit_id(root, run_branch)
+    if record.base != tip or _git(root, "merge-base", "--is-ancestor", tip, branch, allow=(1,)).returncode:
+        raise WorktreeError(f"{run_branch} moved since item {item_id} was prepared. Prepare it again")
+    forbidden = _forbidden_changes(path, tip)
+    if forbidden:
+        raise WorktreeError(f"item {item_id} changes Relay records: {', '.join(forbidden)}")
+    message = _commit_message(root, item_id)
+    code = _git_paths(root, "diff", "-z", "--name-only", "--no-renames", tip, branch)
+    records = _record_files(root, item_id)
+    try:
+        # --ff overrides a `merge.ff=false` setting, which git refuses to combine with --squash.
+        _git(root, "-c", "rerere.enabled=false", "merge", "--squash", "--ff", branch)
+        if records:
+            _git(root, "add", "--", *records)
+        if not _has_staged_changes(root):
+            return {"commit": None}
+        _git(root, "commit", "-F", "-", stdin=message)
+    except WorktreeError:
+        # For example, a commit hook refused the commit.
+        _undo_squash(root, code, records)
+        raise
+    return {"commit": _git_line(root, "rev-parse", "--short", "HEAD")}
+
+
+def remove(root: Path, item_id: str) -> dict:
+    """Remove the worktree and keep the branch. Git refuses if the worktree holds uncommitted work."""
+    path = _require_worktree(root, item_id)
+    try:
+        _git(root, "worktree", "remove", str(path))
+    except WorktreeError as error:
+        if path in _registered_worktrees(root):
+            raise  # git refused and changed nothing
+        # Windows: git forgets the worktree first, then cannot delete a folder that holds an open file.
+        raise WorktreeError(
+            f"git no longer lists the worktree, but files remain in {path}."
+            f" Delete the folder when no program uses it. {error}"
+        ) from error
+    return {"removed": str(path)}
+
+
+def _item_id(value: str) -> str:
+    """The id goes into a path and a branch name, so check it at the command line."""
+    if not _ITEM_ID.fullmatch(value):
+        raise argparse.ArgumentTypeError(f"{value!r} is not an item id")
+    return value
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", type=Path, default=Path("."), help="the main checkout")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def add(name: str, help_text: str, run_branch: bool = False) -> argparse.ArgumentParser:
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("id", type=_item_id)
+        if run_branch:
+            command.add_argument("--run-branch", required=True)
+        return command
+
+    add("create", "make the worktree of an item, or return it", run_branch=True).add_argument(
+        "--run-id", required=True
+    )
+    add("save", "commit the item code on the item branch").add_argument(
+        "--wip", action="store_true", help="mark the title as work in progress"
+    )
+    add("prepare", "commit the item and move it onto the run branch tip", run_branch=True)
+    add("land", "squash a prepared item into the run branch", run_branch=True)
+    add("remove", "remove the worktree and keep the branch")
+    return parser
+
+
+def run(args: argparse.Namespace) -> dict:
+    root = args.root.resolve()
+    if args.command == "create":
+        return create(root, args.id, args.run_id, args.run_branch)
+    if args.command == "save":
+        return save(root, args.id, args.wip)
+    if args.command == "prepare":
+        return prepare(root, args.id, args.run_branch)
+    if args.command == "land":
+        return land(root, args.id, args.run_branch)
+    return remove(root, args.id)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        rq.print_json(run(args))
+    except (WorktreeError, rs.StateError, rq.QueueError) as error:
+        print(f"relay_worktree.py: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    rq.use_utf8_streams()
+    sys.exit(main())

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read and update the Relay queue file (QUEUE.md).
 
-Only this script writes the queue. A change touches the marker and the id
+Only this script writes the queue, one process at a time. A change touches the marker and the id
 comment of one item and leaves every other byte of the file as it was, so a
 person can keep editing the file by hand between runs.
 """
@@ -15,9 +15,16 @@ import sys
 import tempfile
 import time
 import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 DEFAULT_QUEUE_FILE = "QUEUE.md"
 DEFAULT_ARCHIVE_FILE = Path(".relay") / "queue-archive.md"
@@ -27,6 +34,9 @@ SLUG_WORDS = 5
 SLUG_MAX_CHARS = 40
 REPLACE_ATTEMPTS = 10
 REPLACE_RETRY_SECONDS = 0.05
+QUEUE_LOCK_FILE = Path(".relay") / "queue.lock"
+LOCK_TIMEOUT_SECONDS = 10.0
+LOCK_RETRY_SECONDS = 0.05
 
 STATUS_BY_MARK = {" ": "queued", "~": "in_progress", "x": "done", "!": "blocked"}
 MARK_BY_FINISH_STATUS = {"done": "x", "blocked": "!"}
@@ -284,6 +294,48 @@ def write_text(path: Path, text: str) -> None:
         raise
 
 
+def ignore_in_folder(folder: Path, name: str) -> None:
+    """List `name` in the `.gitignore` of `folder`, to keep a run-time file out of every commit."""
+    gitignore = folder / ".gitignore"
+    text = read_queue(gitignore)
+    if name in text.splitlines():
+        return
+    separator = "" if not text or text.endswith("\n") else "\n"
+    write_text(gitignore, f"{text}{separator}{name}\n")
+
+
+def _try_lock(handle: int) -> bool:
+    try:
+        if os.name == "nt":
+            msvcrt.locking(handle, msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (BlockingIOError, PermissionError):
+        return False
+    return True
+
+
+@contextmanager
+def file_lock(path: Path, timeout: float = LOCK_TIMEOUT_SECONDS) -> Iterator[None]:
+    """Hold an exclusive lock on `path` between processes.
+
+    The operating system drops the lock when its process ends, so a crash cannot
+    leave a stale one. The file itself stays, and git ignores it.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = os.open(path, os.O_RDWR | os.O_CREAT)
+    try:
+        deadline = time.monotonic() + timeout
+        while not _try_lock(handle):
+            if time.monotonic() >= deadline:
+                raise QueueError(f"another process held {path} for {timeout:g} seconds")
+            time.sleep(LOCK_RETRY_SECONDS)
+        ignore_in_folder(path.parent, path.name)
+        yield
+    finally:
+        os.close(handle)  # closing the file releases the lock
+
+
 def print_json(value: object) -> None:
     print(json.dumps(value, indent=2, ensure_ascii=False))
 
@@ -327,6 +379,22 @@ def _clean(args: argparse.Namespace, text: str) -> None:
     print_json({"removed": len(blocks), "archive": str(archive)})
 
 
+def _change(args: argparse.Namespace) -> None:
+    """Run a command that writes. The caller holds the queue lock, so the read here is current."""
+    text = read_queue(args.file)
+    if args.command == "start":
+        new_text, item = start_item(text, args.line, date.today())
+        if new_text != text:
+            write_text(args.file, new_text)
+        print_json(item.to_json())
+    elif args.command == "finish":
+        write_text(args.file, finish_item(text, args.id, args.status))
+    elif args.command == "add":
+        write_text(args.file, add_item(text, args.text))
+    elif args.command == "clean":
+        _clean(args, text)
+
+
 def run(args: argparse.Namespace) -> None:
     text = read_queue(args.file)
     if args.command == "list":
@@ -335,18 +403,14 @@ def run(args: argparse.Namespace) -> None:
         skip = frozenset(part for part in args.skip.split(",") if part)
         item = next_item(parse_items(split_lines(text)), skip)
         print_json(item.to_json() if item else None)
-    elif args.command == "start":
-        new_text, item = start_item(text, args.line, date.today())
-        if new_text != text:
-            write_text(args.file, new_text)
-        print_json(item.to_json())
-    elif args.command == "finish":
-        write_text(args.file, finish_item(text, args.id, args.status))
-    elif args.command == "add":
-        body = sys.stdin.read() if args.text == "-" else args.text
-        write_text(args.file, add_item(text, body))
-    elif args.command == "clean":
-        _clean(args, text)
+    elif args.command == "clean" and not clean_done(text)[1]:
+        _clean(args, text)  # writes nothing, so it needs no lock and creates no lock file
+    else:
+        # Standard input is read first, so that a slow writer does not hold the lock.
+        if args.command == "add" and args.text == "-":
+            args.text = sys.stdin.read()
+        with file_lock(args.file.resolve().parent / QUEUE_LOCK_FILE):
+            _change(args)
 
 
 def use_utf8_streams() -> None:
