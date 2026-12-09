@@ -22,6 +22,14 @@ You start in the main checkout, not in the work folder.
 - To see the changes of your item, run `git status --short` and `git diff <base commit>` in the work folder. New files do not show in the diff, so read them in full.
 - Never compare with a main or development branch, because the run branch holds the commits of earlier items.
 
+## Other items
+
+Relay can run other items at the same time. If your prompt has `Other item folder` lines, each names the folder of one of them.
+
+- Read their `01-brief.md`, `02-impl-plan.md`, and `scope.json`, if they exist. Use what you read to avoid a conflict and a decision that they already made.
+- Never write in those folders. Never copy their decisions into yours without a reason of your own.
+- Do not wait for them. Their files can be missing or not final.
+
 ## Relay records
 
 - The Relay records are in the `.relay` folder of the main checkout, which holds your item folder.

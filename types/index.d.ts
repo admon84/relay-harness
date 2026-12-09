@@ -5,7 +5,10 @@ export type RelayRunPhase = 'running' | 'finished' | 'paused' | 'interrupted' | 
 export type RelayStopAfter = 'brief' | 'plan' | 'impl'
 
 export type RelayAgent = {
+  key: string // the Agent tool call that started it, known before the engine names the agent
+  id: string // the agent id; empty until the engine started the agent
   type: string // the full agent type, for example `relay:reviewer`
+  itemId: string | null // the item that it works for; null for an agent of no item
   model: string // empty until the engine resolved it
   isBackground: boolean // the main turn can end while this agent still runs
   startedAt: number
@@ -16,7 +19,7 @@ export type RelayRun = {
   max: number | null
   stopAfter: RelayStopAfter | null
   itemIds: readonly string[] // the items of this run, in the order they started
-  agent: RelayAgent | null
+  agents: readonly RelayAgent[] // the agents at work now, in the order they started
   pauseSeen: boolean // the PAUSE flag showed during this run
 }
 

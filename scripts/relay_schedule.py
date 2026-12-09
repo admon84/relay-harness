@@ -3,8 +3,9 @@
 
 The rules are pure functions of the queue, the item states, the schedule that the
 scheduler agent wrote, and the scope that each plan wrote. A small run state file
-holds what only the run knows: which items began, and which agents work now. The
-orchestrator can lose its context and continue from the output of `next`.
+holds what only the run knows: which items began, which agents work now, and how long
+each stage took. The orchestrator can lose its context and continue from the output
+of `next`.
 
 If Relay is not sure that two items are independent, they run one after the other.
 """
@@ -14,18 +15,22 @@ import argparse
 import json
 import re
 import sys
+import time
 from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 
+import relay_budget as rb
 import relay_queue as rq
 import relay_state as rs
 
 DEFAULT_PARALLEL = 3
 MIN_PARALLEL = 1
 MAX_PARALLEL = 5
-RUNS_DIR = Path(".relay") / "runs"
+RUNS_DIR = rs.RUNS_DIR
 SCHEDULE_FILE = "schedule.json"
 SCOPE_FILE = "scope.json"
+OUTCOME_FILE = "outcome.json"
 # Only one retro writes `.relay/lessons.md` at a time.
 SERIAL_STAGES = ("retro",)
 INTEGRATE_STAGE = "integrate"
@@ -47,25 +52,14 @@ def parse_limit(value: object, source: str) -> int:
     return value
 
 
-def read_configured_limit(root: Path) -> int | None:
-    config = root / rs.CONFIG_FILE
-    if not config.exists():
-        return None
-    try:
-        data = json.loads(config.read_text(encoding="utf-8-sig"))
-    except ValueError as error:
-        raise ScheduleError(f"cannot read {config}: {error}") from error
-    if not isinstance(data, dict) or "max_parallel" not in data:
-        return None
-    return parse_limit(data["max_parallel"], f"max_parallel in {config}")
-
-
 def choose_limit(root: Path, flag: int | None) -> int:
     """The flag replaces the configuration for one run."""
     if flag is not None:
         return parse_limit(flag, "--parallel")
-    configured = read_configured_limit(root)
-    return DEFAULT_PARALLEL if configured is None else configured
+    config = rs.read_config(root)
+    if "max_parallel" not in config:
+        return DEFAULT_PARALLEL
+    return parse_limit(config["max_parallel"], f"max_parallel in {root / rs.CONFIG_FILE}")
 
 
 # ---- schedule and scope ----------------------------------------------------
@@ -156,6 +150,7 @@ def overlap(first: tuple[str, ...], second: tuple[str, ...]) -> str | None:
 class Busy:
     stage: str
     agent: str | None = None
+    started: float = 0.0  # seconds since the epoch; 0 where the time is not known
 
 
 @dataclass(frozen=True)
@@ -164,10 +159,16 @@ class RunState:
     limit: int
     serial: str | None = None  # why the run is serial, if it is
     begun: tuple[str, ...] = ()
-    stopped: tuple[str, ...] = ()  # items that stopped after a stage and stay in progress
+    stopped: tuple[str, ...] = ()  # items that stopped and stay in progress
     landed: tuple[str, ...] = ()  # items that reached the run branch, in that order
     stale: tuple[str, ...] = ()  # items whose plan an integrated item made old
     busy: dict[str, Busy] = field(default_factory=dict)
+    started: float = 0.0
+    peak: int = 0  # the most stages that agents worked on at the same time
+    history: tuple[dict, ...] = ()  # one entry for each stage that ended: item, stage, seconds
+    budget: rb.Budget | None = None
+    lowest_limit: int = 0  # the lowest limit that a brake gave during the run; 0 if none
+    begin_blocked: str | None = None  # why the budget stopped new items, once it did
 
     @property
     def effective_limit(self) -> int:
@@ -178,6 +179,7 @@ class RunState:
 
     @classmethod
     def from_json(cls, data: dict) -> "RunState":
+        budget = data.get("budget")
         return cls(
             items=tuple(data["items"]),
             limit=int(data["limit"]),
@@ -187,6 +189,12 @@ class RunState:
             landed=tuple(data.get("landed", ())),
             stale=tuple(data.get("stale", ())),
             busy={name: Busy(**entry) for name, entry in data.get("busy", {}).items()},
+            started=float(data.get("started", 0.0)),
+            peak=int(data.get("peak", 0)),
+            history=tuple(data.get("history", ())),
+            budget=rb.Budget(**budget) if budget else None,
+            lowest_limit=int(data.get("lowest_limit", 0)),
+            begin_blocked=data.get("begin_blocked"),
         )
 
 
@@ -203,7 +211,7 @@ def mark_begun(run: RunState, item_id: str) -> RunState:
     return replace(run, begun=with_member(run.begun, item_id))
 
 
-def mark_busy(run: RunState, item_id: str, stage: str, agent: str | None) -> RunState:
+def mark_busy(run: RunState, item_id: str, stage: str, agent: str | None, now: float = 0.0) -> RunState:
     """A stage agent starts. A new plan makes the plan of the item current again."""
     _require_member(run, item_id)
     if item_id in run.busy:
@@ -211,7 +219,8 @@ def mark_busy(run: RunState, item_id: str, stage: str, agent: str | None) -> Run
     if stage == INTEGRATE_STAGE and any(busy.stage == INTEGRATE_STAGE for busy in run.busy.values()):
         raise ScheduleError("another item is integrating")
     stale = without_member(run.stale, item_id) if stage == "plan" else run.stale
-    return replace(run, busy={**run.busy, item_id: Busy(stage, agent)}, stale=stale)
+    busy = {**run.busy, item_id: Busy(stage, agent, now)}
+    return replace(run, busy=busy, stale=stale, peak=max(run.peak, len(busy)))
 
 
 def mark_agent(run: RunState, item_id: str, agent: str) -> RunState:
@@ -221,16 +230,21 @@ def mark_agent(run: RunState, item_id: str, agent: str) -> RunState:
     return replace(run, busy={**run.busy, item_id: replace(run.busy[item_id], agent=agent)})
 
 
-def mark_idle(run: RunState, item_id: str) -> RunState:
+def mark_idle(run: RunState, item_id: str, now: float = 0.0) -> RunState:
+    """The stage of an item ended. Its time goes into the history."""
     _require_member(run, item_id)
-    return replace(run, busy={name: busy for name, busy in run.busy.items() if name != item_id})
+    busy = run.busy.get(item_id)
+    history = run.history
+    if busy and busy.started:
+        history += ({"item": item_id, "stage": busy.stage, "seconds": round(max(now - busy.started, 0.0), 1)},)
+    return replace(run, busy={name: each for name, each in run.busy.items() if name != item_id}, history=history)
 
 
-def mark_finished(run: RunState, agent: str) -> tuple[RunState, str, Busy]:
+def mark_finished(run: RunState, agent: str, now: float = 0.0) -> tuple[RunState, str, Busy]:
     """An agent reported. Returns the item that it worked for."""
     for item_id, busy in run.busy.items():
         if busy.agent == agent:
-            return mark_idle(run, item_id), item_id, busy
+            return mark_idle(run, item_id, now), item_id, busy
     raise ScheduleError(f"no stage is busy with the agent {agent}")
 
 
@@ -257,6 +271,7 @@ class RunItem:
     mark: str  # the queue mark: " " queued, "~" in progress, "x" done, "!" blocked
     state: rs.ItemState
     scope: tuple[str, ...] | None  # None while the plan is not written, or if its scope is not usable
+    halt: bool = False  # the user asked to stop this item now
 
 
 @dataclass(frozen=True)
@@ -267,7 +282,10 @@ class Plan:
     held: list[dict] = field(default_factory=list)  # items that cannot start in this run, with the reason
     begun: list[str] = field(default_factory=list)
     landed: list[str] = field(default_factory=list)
+    active: list[str] = field(default_factory=list)  # the items that began and have not ended
     busy: list[dict] = field(default_factory=list)  # the stages that agents work on now
+    limit: int = 1  # the number of items that can run at the same time now
+    begin_blocked: str | None = None  # why no new item starts
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -279,7 +297,11 @@ def plan_next(
     rules: dict[str, Rule],
     stop_after: str | None,
     paused: bool,
+    limit: int | None = None,
+    begin_blocked: str | None = None,
 ) -> Plan:
+    """What the run does next. `limit` and `begin_blocked` come from the brakes; they default to the run's."""
+    limit = run.effective_limit if limit is None else limit
     by_id = {item.id: item for item in items}
     order = {item.id: position for position, item in enumerate(items)}
 
@@ -300,7 +322,14 @@ def plan_next(
         waiting.append({"id": item.id, "reason": reason})
 
     for item in active:
-        if item.id in run.busy:
+        busy = run.busy.get(item.id)
+        if item.halt:
+            if busy and busy.stage == INTEGRATE_STAGE:
+                wait(item, "it integrates now, and the stop request waits for that")
+            else:
+                actions.append({"action": "halt", "id": item.id, "agent": busy.agent if busy else None})
+            continue
+        if busy:
             continue
         step = step_of(item)
         ahead = [other for other in active if order[other.id] < order[item.id]]
@@ -342,14 +371,18 @@ def plan_next(
 
     held = _held_items(items, run, rules, by_id)
     held_ids = {entry["id"] for entry in held}
-    actions += _begin_actions(items, run, rules, active, held_ids, paused)
+    if begin_blocked is None:
+        actions += _begin_actions(items, run, rules, active, held_ids, paused, limit)
 
     facts = {
         "waiting": waiting,
         "held": held,
         "begun": list(run.begun),
         "landed": list(run.landed),
+        "active": [item.id for item in active],
         "busy": [{"id": name, "stage": busy.stage, "agent": busy.agent} for name, busy in run.busy.items()],
+        "limit": limit,
+        "begin_blocked": begin_blocked,
     }
     if actions:
         return Plan("actions", actions, **facts)
@@ -399,6 +432,7 @@ def _begin_actions(
     active: list[RunItem],
     held_ids: set[str],
     paused: bool,
+    limit: int,
 ) -> list[dict]:
     """Start items in run order, up to the limit. A pause starts none."""
     if paused:
@@ -411,7 +445,7 @@ def _begin_actions(
         if item.id in run.begun or item.id in held_ids or item.mark not in (" ", "~"):
             continue
         rule = rules.get(item.id, Rule())
-        if exclusive_running or count >= run.effective_limit:
+        if exclusive_running or count >= limit:
             break
         if rule.exclusive and count > 0:
             break  # a later item must not take its turn, or the exclusive item never starts
@@ -436,6 +470,67 @@ def landed(items: list[RunItem], run: RunState, item_id: str) -> RunState:
         if planned and (item.scope is None or done.scope is None or overlap(item.scope, done.scope)):
             stale = with_member(stale, item.id)
     return replace(run, stale=stale, landed=with_member(run.landed, item_id))
+
+
+# ---- the outcome of a run --------------------------------------------------
+
+
+def _item_outcome(item: RunItem, run: RunState) -> str:
+    if item.mark == "x":
+        return "done"
+    if item.mark == "!":
+        return "blocked"
+    return "stopped" if item.id in run.stopped else "active" if item.id in run.begun else "queued"
+
+
+def build_outcome(
+    run_id: str, items: list[RunItem], run: RunState, now: float, spent: float | None
+) -> dict:
+    """What the run did and what it took, so that the limit can be tuned from numbers and not from guesses."""
+    rows = {}
+    for item in items:
+        stages = [entry for entry in run.history if entry["item"] == item.id]
+        rows[item.id] = {
+            "outcome": _item_outcome(item, run),
+            "commit": item.state.commit,
+            "seconds": round(sum(entry["seconds"] for entry in stages), 1),
+            "stages": [{"stage": entry["stage"], "seconds": entry["seconds"]} for entry in stages],
+            "fix_rounds": item.state.review.rounds,
+            "refactor_rounds": item.state.quality.rounds,
+            "integration_failures": list(item.state.integration_failures),
+        }
+    return {
+        "run_id": run_id,
+        "seconds": round(max(now - run.started, 0.0), 1) if run.started else None,
+        "limit": run.limit,
+        "lowest_limit": run.lowest_limit or run.effective_limit,
+        "serial": run.serial,
+        "peak_agents": run.peak,
+        "cost_usd": None if spent is None else round(spent, 2),
+        "budget_usd": run.budget.limit_usd if run.budget else None,
+        "begin_blocked": run.begin_blocked,
+        "items": rows,
+    }
+
+
+def render_notes(run: RunState, held: list[dict], spent: float | None) -> str:
+    """The part of the run report that the schedule adds."""
+    lines = ["## Parallel run", ""]
+    lines.append(f"- Limit: {run.limit} items at the same time.")
+    if run.serial:
+        lines.append(f"- The run went one item at a time, because {run.serial}.")
+    elif run.lowest_limit and run.lowest_limit < run.limit:
+        lines.append(f"- A brake lowered the limit to {run.lowest_limit} for a time, because of the usage windows of the account.")
+    lines.append(f"- At most {run.peak} agents worked at the same time.")
+    if spent is not None:
+        budget = f" of the budget of ${run.budget.limit_usd:.2f}" if run.budget else ""
+        lines.append(f"- The session spent ${spent:.2f} in this run{budget}.")
+    if run.begin_blocked:
+        lines.append(f"- The budget stopped new items: {run.begin_blocked}.")
+    if held:
+        lines += ["", "### Items that stayed queued", ""]
+        lines += [f"- {entry['id']}: {entry['reason']}" for entry in held]
+    return "\n".join(lines) + "\n"
 
 
 # ---- files -----------------------------------------------------------------
@@ -475,6 +570,7 @@ def read_items(root: Path, run: RunState) -> list[RunItem]:
     """Join the queue, the item states, and the scopes of the plans that exist."""
     entries = rq.parse_items(rq.split_lines(rq.read_queue(root / rq.DEFAULT_QUEUE_FILE)))
     queue = {item.id: item for item in entries if item.id}
+    halts = rs.halt_requests(root)
     result = []
     for name in run.items:
         entry = queue.get(name)
@@ -484,14 +580,14 @@ def read_items(root: Path, run: RunState) -> list[RunItem]:
         state = rs.read_state(folder)
         scope_text = _read_optional(folder / SCOPE_FILE) if "plan" in state.completed else None
         scope = parse_scope(scope_text) if scope_text is not None else None
-        result.append(RunItem(name, entry.line, entry.title, entry.mark, state, scope))
+        result.append(RunItem(name, entry.line, entry.title, entry.mark, state, scope, name in halts))
     return result
 
 
 # ---- command line ----------------------------------------------------------
 
 
-def init_run(root: Path, run_id: str, ids: list[str], flag: int | None) -> dict:
+def init_run(root: Path, run_id: str, ids: list[str], flag: int | None, budget_flag: float | None, now: float) -> dict:
     if not ids or len(set(ids)) != len(ids):
         raise ScheduleError("the run needs one or more different item ids")
     limit = choose_limit(root, flag)
@@ -500,11 +596,35 @@ def init_run(root: Path, run_id: str, ids: list[str], flag: int | None) -> dict:
         serial = "the run has one item"
     elif limit == 1:
         serial = "the limit is 1"
-    run = RunState(tuple(ids), limit, serial)
+    budget = _start_budget(root, budget_flag, now)
+    run = RunState(tuple(ids), limit, serial, started=now, budget=budget)
     write_run_state(root, run_id, run)
     folder = root / RUNS_DIR / run_id
     folder.mkdir(parents=True, exist_ok=True)
-    return {"limit": limit, "serial": serial, "needs_schedule": serial is None, "run_folder": str(folder)}
+    return {
+        "limit": limit,
+        "serial": serial,
+        "needs_schedule": serial is None,
+        "run_folder": str(folder),
+        "budget_usd": budget.limit_usd if budget else None,
+    }
+
+
+def _start_budget(root: Path, flag: float | None, now: float) -> rb.Budget | None:
+    """The budget of the run, or None. A budget that cannot be measured stops the run before it starts."""
+    try:
+        limit, estimate = rb.budget_settings(rs.read_config(root), flag)
+        if limit is None:
+            return None
+        session = rb.read_session(root, now)
+        if session is None:
+            raise rb.BudgetError(
+                "the cost of the session is not readable. The Relay hooks module writes it after each turn."
+                " Wait for one turn and run again, or remove the budget"
+            )
+        return rb.Budget(limit, estimate, session.cost_usd)
+    except rb.BudgetError as error:
+        raise ScheduleError(str(error)) from error
 
 
 def check_schedule(root: Path, run_id: str) -> dict:
@@ -518,11 +638,44 @@ def check_schedule(root: Path, run_id: str) -> dict:
     return {"valid": True, "exclusive": [name for name, rule in rules.items() if rule.exclusive]}
 
 
-def next_plan(root: Path, run_id: str, stop_after: str | None) -> dict:
+def _ended(items: list[RunItem], run: RunState) -> int:
+    return sum(1 for item in items if item.id in run.begun and (item.mark in ("x", "!") or item.id in run.stopped))
+
+
+def next_plan(root: Path, run_id: str, stop_after: str | None, now: float) -> dict:
     run = read_run_state(root, run_id)
     items = read_items(root, run)
+    session = rb.read_session(root, now)
+    limit, brake = rb.brake_limit(run.effective_limit, session)
+    blocked = rb.begin_blocker(run.budget, session, _ended(items, run))
     paused = (root / rs.PAUSE_FILE).exists()
-    return plan_next(items, run, read_rules(root, run_id, run), stop_after, paused).to_json()
+    result = plan_next(items, run, read_rules(root, run_id, run), stop_after, paused, limit, blocked).to_json()
+    result["brake"] = brake
+    # The brakes act on what the account holds now, so the run state only keeps the worst case, for the report.
+    lowest = limit if brake and (run.lowest_limit == 0 or limit < run.lowest_limit) else run.lowest_limit
+    if lowest != run.lowest_limit or (blocked and blocked != run.begin_blocked):
+        write_run_state(root, run_id, replace(run, lowest_limit=lowest, begin_blocked=blocked or run.begin_blocked))
+    return result
+
+
+def outcome(root: Path, run_id: str, now: float) -> dict:
+    run = read_run_state(root, run_id)
+    session = rb.read_session(root, now)
+    spent = rb.spent_usd(run.budget, session) if run.budget and session else None
+    result = build_outcome(run_id, read_items(root, run), run, now, spent)
+    rq.write_text(root / RUNS_DIR / run_id / OUTCOME_FILE, json.dumps(result, indent=2) + "\n")
+    return {"written": str(root / RUNS_DIR / run_id / OUTCOME_FILE)}
+
+
+def add_notes(root: Path, run_id: str, report: Path, now: float) -> dict:
+    """Append the schedule section to the run report."""
+    run = read_run_state(root, run_id)
+    items = read_items(root, run)
+    session = rb.read_session(root, now)
+    spent = rb.spent_usd(run.budget, session) if run.budget and session else None
+    held = plan_next(items, run, read_rules(root, run_id, run), None, True).held
+    rq.write_text(report, rq.read_queue(report).rstrip("\n") + "\n\n" + render_notes(run, held, spent))
+    return {"appended": str(report)}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -534,13 +687,18 @@ def build_parser() -> argparse.ArgumentParser:
     init = commands.add_parser("init", help="start the run state, and choose the parallel limit")
     init.add_argument("--items", required=True, help="comma-separated item ids, in run order")
     init.add_argument("--parallel", type=int, help="the limit for this run; replaces max_parallel")
+    init.add_argument("--budget", type=float, help="the money that the run can spend, in dollars; replaces max_cost_usd")
     commands.add_parser("check", help="make the run serial if the schedule is missing or not usable")
-    next_command = commands.add_parser("next", help="print what the run does next; changes nothing")
+    next_command = commands.add_parser("next", help="print what the run does next")
     next_command.add_argument("--stop-after", choices=rs.STOP_AFTER_CHOICES)
+    commands.add_parser("outcome", help="write outcome.json: what each item and stage took")
+    commands.add_parser("notes", help="append the schedule section to the run report").add_argument(
+        "--out", type=Path, required=True, help="the run report"
+    )
     for name, help_text in (
         ("begin", "an item starts"),
         ("idle", "the stage of an item ended without an agent report"),
-        ("stopped", "an item stopped after a stage"),
+        ("stopped", "an item stopped and stays in progress"),
         ("landed", "an item reached the run branch"),
     ):
         commands.add_parser(name, help=help_text).add_argument("id")
@@ -557,23 +715,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _change(root: Path, run_id: str, args: argparse.Namespace) -> dict:
+def _change(root: Path, run_id: str, args: argparse.Namespace, now: float) -> dict:
     run = read_run_state(root, run_id)
     result: dict = {}
     if args.command == "begin":
         run = mark_begun(run, args.id)
     elif args.command == "busy":
-        run = mark_busy(run, args.id, args.stage, args.agent)
+        run = mark_busy(run, args.id, args.stage, args.agent, now)
     elif args.command == "agent":
         run = mark_agent(run, args.id, args.agent)
     elif args.command == "idle":
-        run = mark_idle(run, args.id)
+        run = mark_idle(run, args.id, now)
     elif args.command == "stopped":
         run = mark_stopped(run, args.id)
     elif args.command == "landed":
         run = landed(read_items(root, run), run, args.id)
     else:
-        run, item_id, busy = mark_finished(run, args.agent)
+        run, item_id, busy = mark_finished(run, args.agent, now)
         result = {"id": item_id, "stage": busy.stage}
     write_run_state(root, run_id, run)
     return result
@@ -581,13 +739,21 @@ def _change(root: Path, run_id: str, args: argparse.Namespace) -> dict:
 
 def run(args: argparse.Namespace) -> dict:
     root = args.root.resolve()
+    now = time.time()
     if args.command == "init":
-        return init_run(root, args.run_id, [name for name in args.items.split(",") if name], args.parallel)
+        ids = [name for name in args.items.split(",") if name]
+        return init_run(root, args.run_id, ids, args.parallel, args.budget, now)
+    # Each call is an action of the run, so the lock shows how long ago the run last acted.
+    rs.touch_run_lock(rq.lock_path(root, rs.RUN_LOCK_FILE), datetime.now())
     if args.command == "check":
         return check_schedule(root, args.run_id)
     if args.command == "next":
-        return next_plan(root, args.run_id, args.stop_after)
-    return _change(root, args.run_id, args)
+        return next_plan(root, args.run_id, args.stop_after, now)
+    if args.command == "outcome":
+        return outcome(root, args.run_id, now)
+    if args.command == "notes":
+        return add_notes(root, args.run_id, args.out, now)
+    return _change(root, args.run_id, args, now)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -20,6 +20,20 @@ FINISHED = hs.ItemState(
 )
 
 
+GOOD_REVIEW = """## Round 1
+
+Proof command: python -m unittest -> exit 0
+
+| Criterion | Result | Evidence |
+|---|---|---|
+| The button exports | pass | ran `python -m unittest`, 12 tests ok |
+| The filter applies | pass | src/export.py line 40 |
+
+Findings:
+- note: none
+"""
+
+
 def review(state, result):
     return hs.record_loop_result(state, hs.REVIEW_LOOP, result)
 
@@ -232,6 +246,85 @@ class IntegrationFailureTests(unittest.TestCase):
     def test_retry_clears_the_failures(self):
         state = replace(FINISHED, integration_failures=("conflict", "conflict"))
         self.assertEqual(hs.reset_for_retry(state).integration_failures, ())
+
+
+class ReviewEvidenceTests(unittest.TestCase):
+    def problem(self, text):
+        with tempfile.TemporaryDirectory() as folder:
+            if text is not None:
+                (Path(folder) / hs.REVIEW_FILE).write_text(text, encoding="utf-8")
+            return hs.review_evidence_problem(Path(folder))
+
+    def test_a_round_with_evidence_for_each_criterion_has_no_problem(self):
+        self.assertIsNone(self.problem(GOOD_REVIEW))
+
+    def test_a_missing_file_or_a_file_without_a_round_is_a_problem(self):
+        self.assertIn("no round", self.problem(None))
+        self.assertIn("no round", self.problem("Some notes"))
+
+    def test_a_round_without_a_criterion_row_is_a_problem(self):
+        text = "## Round 1" + chr(10) + chr(10) + "| Criterion | Result | Evidence |" + chr(10) + "|---|---|---|" + chr(10)
+        self.assertIn("no criterion row", self.problem(text))
+
+    def test_a_row_without_evidence_is_a_problem(self):
+        for cell in ("", " ", "-", "--"):
+            text = GOOD_REVIEW.replace("src/export.py line 40", cell)
+            self.assertIn("no evidence", self.problem(text), repr(cell))
+
+    def test_only_the_last_round_counts(self):
+        bad = "## Round 1" + chr(10) + chr(10) + "| Criterion | Result | Evidence |" + chr(10) + "|---|---|---|" + chr(10)
+        self.assertIsNone(self.problem(bad + chr(10) + GOOD_REVIEW.replace("Round 1", "Round 2")))
+        self.assertIsNotNone(self.problem(GOOD_REVIEW + chr(10) + bad.replace("Round 1", "Round 2")))
+
+
+class HaltAndLockTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name)
+
+    def test_a_halt_request_is_listed_and_cleared_by_id(self):
+        hs.request_halt(self.root, "a")
+        hs.request_halt(self.root, "b")
+        self.assertEqual(hs.halt_requests(self.root), frozenset({"a", "b"}))
+        self.assertEqual(hs.clear_halt(self.root, "a"), ["a"])
+        self.assertEqual(hs.halt_requests(self.root), frozenset({"b"}))
+
+    def test_clear_without_an_id_removes_every_request(self):
+        hs.request_halt(self.root, "a")
+        hs.request_halt(self.root, "b")
+        self.assertEqual(hs.clear_halt(self.root, None), ["a", "b"])
+        self.assertEqual(hs.halt_requests(self.root), frozenset())
+        self.assertEqual(hs.clear_halt(self.root, "a"), [])
+
+    def test_the_halt_folder_stays_out_of_the_commit(self):
+        hs.request_halt(self.root, "a")
+        self.assertIn("halt/", (self.root / ".relay" / ".gitignore").read_text(encoding="utf-8").splitlines())
+
+    def test_the_lock_records_the_last_action(self):
+        lock = self.root / "RUN.lock"
+        hs.acquire_run_lock(lock, "me", datetime(2026, 12, 9, 10, 0, 0))
+        hs.touch_run_lock(lock, datetime(2026, 12, 9, 10, 5, 0))
+        info = hs.lock_info(lock, datetime(2026, 12, 9, 10, 20, 30))
+        self.assertEqual((info["held"], info["owner"], info["idle_seconds"]), (True, "me", 930))
+        self.assertEqual(info["started"], "2026-12-09T10:00:00")
+
+    def test_a_second_run_hears_when_the_first_acted_last(self):
+        lock = self.root / "RUN.lock"
+        hs.acquire_run_lock(lock, "me", datetime(2026, 12, 9, 10, 0, 0))
+        hs.touch_run_lock(lock, datetime(2026, 12, 9, 10, 5, 0))
+        with self.assertRaisesRegex(hs.StateError, "last action was at 2026-12-09T10:05:00"):
+            hs.acquire_run_lock(lock, "other", datetime(2026, 12, 9, 11, 0, 0))
+
+    def test_a_lock_from_an_older_version_has_no_heartbeat_and_uses_its_start(self):
+        lock = self.root / "RUN.lock"
+        lock.write_text('{"owner": "me", "started": "2026-12-09T10:00:00"}', encoding="utf-8")
+        self.assertEqual(hs.lock_info(lock, datetime(2026, 12, 9, 10, 1, 0))["idle_seconds"], 60)
+
+    def test_touching_a_missing_lock_changes_nothing(self):
+        hs.touch_run_lock(self.root / "RUN.lock", datetime(2026, 12, 9, 10, 0, 0))
+        self.assertFalse((self.root / "RUN.lock").exists())
+        self.assertEqual(hs.lock_info(self.root / "RUN.lock", datetime.now()), {"held": False})
 
 
 class ReplanTests(unittest.TestCase):
@@ -689,6 +782,8 @@ class CommandLineTests(unittest.TestCase):
 
     def test_full_item_flow_through_the_command_line(self):
         folder = str(self.folder)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        (self.folder / hs.REVIEW_FILE).write_text(GOOD_REVIEW, encoding="utf-8")
         for stage in ("brief", "plan", "impl"):
             self.assertEqual(json.loads(self.call("next", folder)[1])["stage"], stage)
             self.assertEqual(self.call("done", folder, stage)[0], 0)
@@ -712,6 +807,23 @@ class CommandLineTests(unittest.TestCase):
         hs.write_state(self.folder, FINISHED)
         self.assertEqual(self.call("integration", str(self.folder), "conflict")[0], 0)
         self.assertEqual(json.loads(self.call("next", str(self.folder))[1])["stage"], "plan")
+
+    def test_a_pass_without_evidence_is_refused_and_a_fail_is_not(self):
+        folder = str(self.folder)
+        for stage in ("brief", "plan", "impl"):
+            self.call("done", folder, stage)
+        code, _, err = self.call("review", folder, "pass")
+        self.assertEqual(code, 1)
+        self.assertIn("the review has no evidence", err)
+        self.assertEqual(self.call("review", folder, "fail")[0], 0)
+
+    def test_stop_item_asks_for_a_stop_and_clear_withdraws_it(self):
+        self.assertEqual(json.loads(self.call("stop-item", "a", "--queue", str(self.queue))[1]), {"stop_requested": "a"})
+        self.assertEqual(json.loads(self.call("stop-item", "--clear", "--queue", str(self.queue))[1]), {"cleared": ["a"]})
+        self.assertEqual(self.call("stop-item", "--queue", str(self.queue))[0], 1)
+
+    def test_lock_info_says_whether_a_run_holds_the_lock(self):
+        self.assertEqual(json.loads(self.call("lock-info", "--queue", str(self.queue))[1]), {"held": False})
 
     def test_replan_command_resets_the_plan_and_tells_the_plan_writer_why(self):
         hs.write_state(self.folder, hs.ItemState(completed=("brief", "plan")))

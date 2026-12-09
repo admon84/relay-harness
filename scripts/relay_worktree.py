@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import asdict, dataclass, replace
+from datetime import date
 from pathlib import Path
 
 import relay_queue as rq
@@ -31,6 +32,7 @@ LESSONS_FILE = Path(".relay") / "lessons.md"
 # Kept in the git folder of the worktree, so that it is never committed and goes away with the worktree.
 RECORD_FILE = "relay-worktree.json"
 PROTECTED_BRANCHES = ("main", "master")
+RUN_BRANCH_PREFIX = "relay/run-"
 # Only the orchestrator writes these, in the main checkout.
 RECORD_PATHS = (rq.DEFAULT_QUEUE_FILE, ".relay")
 OUTSIDE_RECORDS = (".", *(f":(exclude){path}" for path in RECORD_PATHS))
@@ -180,16 +182,9 @@ def _copy_included(root: Path, path: Path) -> None:
 
 
 def read_setup_command(root: Path) -> str | None:
-    config = root / rs.CONFIG_FILE
-    if not config.exists():
-        return None
-    try:
-        data = json.loads(config.read_text(encoding="utf-8-sig"))
-    except ValueError as error:
-        raise WorktreeError(f"cannot read {config}: {error}") from error
-    command = data.get("setup_command") if isinstance(data, dict) else None
+    command = rs.read_config(root).get("setup_command")
     if command is not None and not isinstance(command, str):
-        raise WorktreeError(f"{config}: setup_command must be a string")
+        raise WorktreeError(f"{root / rs.CONFIG_FILE}: setup_command must be a string")
     return command
 
 
@@ -279,6 +274,57 @@ def check(root: Path, run_branch: str) -> dict:
     """Fail if the main checkout left the run branch or holds changes that are not Relay records."""
     _require_clean_checkout(root, run_branch)
     return {"outcome": "clean"}
+
+
+def _branch_holder(root: Path, branch: str) -> Path | None:
+    """The other worktree that has `branch` checked out, if there is one."""
+    for entry in _git(root, "worktree", "list", "--porcelain").stdout.split("\n\n"):
+        lines = entry.splitlines()
+        path = next((line.removeprefix("worktree ") for line in lines if line.startswith("worktree ")), None)
+        if path and f"branch refs/heads/{branch}" in lines and Path(path).resolve() != root.resolve():
+            return Path(path)
+    return None
+
+
+def _use_target_branch(root: Path, target: str, today: date) -> dict:
+    """Make the main checkout ready to collect the items on a branch that the user named.
+
+    A typing error must not create a branch, and a branch that another worktree
+    holds cannot be switched to, so both stop the run.
+    """
+    _require_run_branch(target)
+    if _git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{target}", allow=(1,)).returncode:
+        raise WorktreeError(f"the target branch {target} does not exist, and Relay does not create it")
+    holder = _branch_holder(root, target)
+    if holder:
+        raise WorktreeError(f"the target branch {target} is checked out in {holder}")
+    if _git_line(root, "branch", "--show-current") != target:
+        if _git_line(root, "status", "--porcelain"):
+            raise WorktreeError(f"the main checkout has uncommitted changes, so Relay cannot switch to {target}")
+        _git(root, "switch", "-q", target)
+    runs = root / rs.RUNS_DIR
+    taken = len(list(runs.glob(f"{today.isoformat()}-*"))) if runs.is_dir() else 0
+    return {"branch": target, "run_id": f"{today.isoformat()}-{taken + 1}", "target": True, "created": False}
+
+
+def start_branch(root: Path, flag: str | None, today: date) -> dict:
+    """Choose the branch that collects the items of a run, and switch to it.
+
+    The target branch of the project is `target_branch` in `.relay/config.json`, and the
+    flag replaces it. Without a target, the run uses a branch `relay/run-<date>-<n>`.
+    """
+    target = flag if flag is not None else rs.read_config(root).get("target_branch")
+    if target is not None and (not isinstance(target, str) or not target.strip()):
+        raise WorktreeError(f"target_branch must be the name of a branch, not {target!r}")
+    if target:
+        return _use_target_branch(root, target.strip(), today)
+    current = _git_line(root, "branch", "--show-current")
+    if current.startswith(RUN_BRANCH_PREFIX):
+        return {"branch": current, "run_id": current.removeprefix(RUN_BRANCH_PREFIX), "target": False, "created": False}
+    existing = _git_line(root, "branch", "--list", f"{RUN_BRANCH_PREFIX}{today.isoformat()}-*").splitlines()
+    run_id = f"{today.isoformat()}-{len(existing) + 1}"
+    _git(root, "switch", "-q", "-c", f"{RUN_BRANCH_PREFIX}{run_id}")
+    return {"branch": f"{RUN_BRANCH_PREFIX}{run_id}", "run_id": run_id, "target": False, "created": True}
 
 
 def _require_clean_checkout(root: Path, run_branch: str) -> None:
@@ -451,11 +497,16 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("check", help="fail if the main checkout has changes").add_argument(
         "--run-branch", required=True
     )
+    commands.add_parser("branch", help="choose and switch to the branch that collects the items of a run").add_argument(
+        "--target", help="the branch that collects the items; replaces target_branch in .relay/config.json"
+    )
     return parser
 
 
 def run(args: argparse.Namespace) -> dict:
     root = args.root.resolve()
+    if args.command == "branch":
+        return start_branch(root, args.target, date.today())
     if args.command == "check":
         return check(root, args.run_branch)
     if args.command == "create":

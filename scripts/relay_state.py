@@ -21,7 +21,9 @@ import relay_queue as rq
 
 STATE_FILE = "state.json"
 ITEMS_DIR = Path(".relay") / "items"
+RUNS_DIR = Path(".relay") / "runs"
 PAUSE_FILE = Path(".relay") / "PAUSE"
+HALT_DIR = Path(".relay") / "halt"
 CONFIG_FILE = Path(".relay") / "config.json"
 RUN_LOCK_FILE = "RUN.lock"
 MAX_FIX_ROUNDS = 2
@@ -47,6 +49,8 @@ QUALITY_FILE = "05-quality.md"
 MANUAL_TEST_FILE = "06-manual-test.md"
 RETRO_FILE = "07-retro.md"
 REQUEST_FILE = "00-request.md"
+REVIEW_FILE = "04-review.md"
+MIN_EVIDENCE_CHARS = 3
 COMMIT_MESSAGE_FILE = "commit-message.txt"
 INTEGRATION_FILE = "integration.md"
 COMMIT_TITLE_MAX_LENGTH = 72
@@ -201,6 +205,29 @@ def mark_done(state: ItemState, stage: str) -> ItemState:
     return replace(state, completed=state.completed + (stage,))
 
 
+def review_evidence_problem(folder: Path) -> str | None:
+    """Why the last review round does not show that anything was checked, or None.
+
+    A pass without evidence is a claim. Each criterion row of the round must name
+    what the reviewer ran or read.
+    """
+    path = folder / REVIEW_FILE
+    rounds = re.split(r"(?m)^## Round ", path.read_text(encoding="utf-8") if path.exists() else "")[1:]
+    if not rounds:
+        return f"{REVIEW_FILE} has no round"
+    rows = [
+        [cell.strip() for cell in line.strip().strip("|").split("|")]
+        for line in rounds[-1].splitlines()
+        if line.strip().startswith("|")
+    ]
+    rows = [row for row in rows if len(row) >= 3 and set("".join(row)) - set("-: ") and row[0] != "Criterion"]
+    if not rows:
+        return "the last round has no criterion row"
+    if any(len(row[2].strip("-")) < MIN_EVIDENCE_CHARS for row in rows):
+        return "a criterion row of the last round has no evidence"
+    return None
+
+
 def record_loop_result(state: ItemState, spec: LoopSpec, result: str) -> ItemState:
     if result not in spec.results:
         raise StateError(f"a {spec.stage} result is one of {', '.join(spec.results)}")
@@ -308,14 +335,59 @@ def clear_pause(flag: Path) -> bool:
     return True
 
 
+def request_halt(root: Path, item_id: str) -> None:
+    """Ask the active run to stop one item now, and to keep its code on its branch.
+
+    The flag is a file in `.relay/halt/`, which the run does not commit.
+    """
+    folder = root / HALT_DIR
+    _ignore_in_folder(folder.parent, f"{HALT_DIR.name}/")
+    rq.write_text(folder / item_id, "")
+
+
+def halt_requests(root: Path) -> frozenset[str]:
+    folder = root / HALT_DIR
+    return frozenset(path.name for path in folder.iterdir()) if folder.is_dir() else frozenset()
+
+
+def clear_halt(root: Path, item_id: str | None) -> list[str]:
+    """Remove the halt request of one item, or of every item. Return the ids that had one."""
+    wanted = [item_id] if item_id else sorted(halt_requests(root))
+    cleared = [name for name in wanted if (root / HALT_DIR / name).exists()]
+    for name in cleared:
+        (root / HALT_DIR / name).unlink()
+    return cleared
+
+
 def _lock_holder(lock: Path) -> dict | None:
     if not lock.exists():
         return None
     try:
         holder = json.loads(lock.read_bytes().decode("utf-8"))
-        return {"owner": str(holder["owner"]), "started": str(holder["started"])}
+        started = str(holder["started"])
+        return {"owner": str(holder["owner"]), "started": started, "heartbeat": str(holder.get("heartbeat", started))}
     except (ValueError, TypeError, KeyError) as error:
         raise StateError(f"cannot read {lock}: {error}. If no run is active, run `state unlock --force`") from error
+
+
+def touch_run_lock(lock: Path, now: datetime) -> None:
+    """Record the time of the last action of the run, so that a person can tell a dead run from a slow one.
+
+    Nothing takes the lock from a run because of this time. Only `unlock --force` does.
+    """
+    with rq.file_lock(lock.with_name(f"{lock.name}.guard")):
+        holder = _lock_holder(lock)
+        if holder:
+            holder["heartbeat"] = now.isoformat(timespec="seconds")
+            rq.write_text(lock, json.dumps(holder) + "\n")
+
+
+def lock_info(lock: Path, now: datetime) -> dict:
+    holder = _lock_holder(lock)
+    if not holder:
+        return {"held": False}
+    idle = int((now - datetime.fromisoformat(holder["heartbeat"])).total_seconds())
+    return {"held": True, **holder, "idle_seconds": max(idle, 0)}
 
 
 def acquire_run_lock(lock: Path, owner: str, now: datetime) -> None:
@@ -328,12 +400,13 @@ def acquire_run_lock(lock: Path, owner: str, now: datetime) -> None:
         holder = _lock_holder(lock)
         if holder and holder["owner"] != owner:
             raise StateError(
-                f"a run that started at {holder['started']} holds {lock}."
+                f"a run that started at {holder['started']} holds {lock}. Its last action was at {holder['heartbeat']}."
                 " If that run is not active, run `relay-script state unlock --force`"
             )
         if holder:
             return
-        rq.write_text(lock, json.dumps({"owner": owner, "started": now.isoformat(timespec="seconds")}) + "\n")
+        stamp = now.isoformat(timespec="seconds")
+        rq.write_text(lock, json.dumps({"owner": owner, "started": stamp, "heartbeat": stamp}) + "\n")
 
 
 def release_run_lock(lock: Path, owner: str | None) -> bool:
@@ -445,6 +518,20 @@ def queue_status(queue_file: Path, ids: list[str], stop_after: str | None) -> di
             for item_id in ids
         ],
     }
+
+
+def read_config(root: Path) -> dict:
+    """The project settings in `.relay/config.json`. A missing file means no settings."""
+    path = root / CONFIG_FILE
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_bytes().decode("utf-8-sig"))
+    except ValueError as error:
+        raise StateError(f"cannot read {path}: {error}") from error
+    if not isinstance(data, dict):
+        raise StateError(f"{path} must hold a JSON object")
+    return data
 
 
 def read_state(folder: Path) -> ItemState:
@@ -717,6 +804,12 @@ def build_parser() -> argparse.ArgumentParser:
     pause = commands.add_parser("pause", help="ask the active run to stop after its current item")
     pause.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
     pause.add_argument("--clear", action="store_true", help="remove the request and print whether there was one")
+    stop_item = commands.add_parser("stop-item", help="ask the active run to stop one item now")
+    stop_item.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
+    stop_item.add_argument("id", nargs="?", help="the item id; with --clear, no id clears every request")
+    stop_item.add_argument("--clear", action="store_true", help="remove the request, and print the ids that had one")
+    lock_info_command = commands.add_parser("lock-info", help="print who holds the run lock and when it last acted")
+    lock_info_command.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
     lock = commands.add_parser("lock", help="take the run lock, so that a second run cannot start")
     lock.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
     lock.add_argument("--owner", required=True, help="the session id of the run")
@@ -761,6 +854,17 @@ def run(args: argparse.Namespace) -> None:
         else:
             request_pause(flag)
             rq.print_json({"pause_requested": True})
+    elif args.command == "stop-item":
+        root = _project_root(args.queue)
+        if args.clear:
+            rq.print_json({"cleared": clear_halt(root, args.id)})
+        elif args.id:
+            request_halt(root, args.id)
+            rq.print_json({"stop_requested": args.id})
+        else:
+            raise StateError("stop-item needs the id of an item, or --clear")
+    elif args.command == "lock-info":
+        rq.print_json(lock_info(rq.lock_path(_project_root(args.queue), RUN_LOCK_FILE), datetime.now()))
     elif args.command == "lock":
         acquire_run_lock(rq.lock_path(_project_root(args.queue), RUN_LOCK_FILE), args.owner, datetime.now())
     elif args.command == "unlock":
@@ -792,6 +896,10 @@ def run_item_command(args: argparse.Namespace) -> None:
     if args.command == "done":
         state = mark_done(state, args.stage)
     elif args.command in LOOP_BY_STAGE:
+        if args.command == "review" and args.result == "pass":
+            problem = review_evidence_problem(args.folder)
+            if problem:
+                raise StateError(f"the review has no evidence: {problem}")
         state = record_loop_result(state, LOOP_BY_STAGE[args.command], args.result)
     elif args.command in LOOP_BY_FIX_STAGE:
         state = record_loop_round(state, LOOP_BY_FIX_STAGE[args.command])

@@ -1,6 +1,6 @@
 # Parallel run, round 2: lessons from ARTEX
 
-Status: proposed. Nothing in this document is built. The probe in the last section is done, and the ideas below follow its results. It follows `docs/parallel-run-design.md`, whose steps 4 and 5 are not built yet. Read the first section to see which ideas change step 4.
+Status: built in 0.11.0, and no real run tested it. The probe in the last section is done, and the ideas below follow its results. Idea 8 uses a request file that the run reads, so that `/relay:stop` also works from another session. It follows `docs/parallel-run-design.md`, whose steps 4 and 5 are not built yet. Read the first section to see which ideas change step 4.
 
 ## Source and limits
 

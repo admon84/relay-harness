@@ -1,6 +1,6 @@
 # Parallel run: design
 
-Status: proposed for 0.11.0. Build steps 1 to 4 are done, so items run at the same time in worktrees. One real run tested the normal path of step 3, and no real run tested step 4. The target branch is not built, and no build step names it.
+Status: built in 0.11.0. Build steps 1 to 5 and the target branch are done, and `docs/parallel-run-round-2-design.md` is built too. One real run tested the normal path of step 3. No real run tested the rest.
 
 ## Goal
 
