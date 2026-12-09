@@ -110,6 +110,7 @@ Keep the `begun`, `landed`, `active`, `busy`, and `held` lists of the last `SCHE
 | `stage` | Go to "Start a stage". |
 | `replan` | Run `STATE replan <folder>`. The next `SCHEDULE next` gives the plan stage. |
 | `integrate` | Go to "Integrate the item". |
+| `close` | Go to "Close the item". |
 | `halt` | Go to "Halt the item". |
 | `block` | Go to "Block the item". Use `reason` as the reason. |
 | `stop` | Go to "Stop the item". |
@@ -151,6 +152,7 @@ Base commit: <base>
 The exceptions are the lines of the table above, and these:
 
 - If the action has a `profile` of `quick`, add the line `Profile: quick`.
+- If the action has a `group` list, add one line `Group item folder: <absolute path>` for each id in it.
 - For the `brief` and `plan` stages, add one line `Other item folder: <absolute path>` for each other id in `active`. The agent reads those items to avoid a conflict and a double decision.
 - For a second run of the reviewer, add the `Evidence:` line that "An agent ended" describes. `<n>` is the number of rounds so far plus one: `fix_rounds` for a fix round, `refactor_rounds` for a refactor round. Read it from `STATE show <folder>`.
 
@@ -189,10 +191,17 @@ The item is finished. It reaches the run branch now, and no other item reaches i
    - `STATUS: pass`: continue with step 4.
    - `STATUS: fail - ...`: go to "Run the item again" with the failure `check-failed`.
    - Anything else: go to "Block the item".
-4. Run `WORKTREE land <id> --run-branch <branch>`. It marks the item done and commits it. If it exits with an error, go to "Stop the run".
+4. Run `WORKTREE land <id> --run-branch <branch>`. It commits the item, and marks it done unless the item is in a group. If it exits with an error, go to "Stop the run".
 5. If `commit` is not `null`, run `STATE commit <folder> <commit>`.
 6. Run `SCHEDULE landed <id>`, then `SCHEDULE idle <id>`.
-7. Run `WORKTREE remove <id>`. If it fails, keep its error for the final message and continue.
+7. If `land` printed `open` as true, keep the worktree, because the late stages of the group use it. Otherwise run `WORKTREE remove <id>`. If it fails, keep its error for the final message and continue.
+
+### Close the item
+
+The item is in a group. Its code reached the run branch earlier, and its late stages are complete.
+
+1. Run `WORKTREE close <id> --run-branch <branch>`. It marks the item done and commits its records. If it exits with an error, go to "Stop the run".
+2. Run `WORKTREE remove <id>`. If it fails, keep its error for the final message and continue.
 
 ### Run the item again
 
@@ -250,7 +259,7 @@ If `begun` is not empty:
 6. If `RUN-REPORT.md` has a `Quality debt`, `Not reviewed`, `Branch reviews`, or `Process proposals` section, read it. Read it now, because the next step can switch to a branch that does not have the report.
 7. If the instructions have `After run` and the user did not give `--stop-after`, run that step. A paused run and a run with blocked items run it too. With `--stop-after`, items are not complete.
 8. Run `STATE unlock --owner ${CLAUDE_SESSION_ID}`.
-9. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. Name the items with quality debt, the quick items that no agent reviewed, and the findings file of each branch review, give the number of prompt proposals, and say that `/relay:proposals` shows the open ones. If the run paused, say so, and say that `/relay:run` continues with the next item. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed. Give each worktree error that you kept.
+9. Tell the user, in a short table, for each item: the id, the outcome, and the commit hash. For a blocked item, give its question. For an item with the outcome `landed`, say that its code is on the run branch, and that the next run writes its test guide when its group is complete. Name the items with quality debt, the quick items that no agent reviewed, and the findings file of each branch review, give the number of prompt proposals, and say that `/relay:proposals` shows the open ones. If the run paused, say so, and say that `/relay:run` continues with the next item. Give the path of `RUN-REPORT.md`, the run branch name, and the reminder that nothing was pushed. Give each worktree error that you kept.
 10. If `held` is not empty, name each held item with its reason. Say that they stay queued. If the run went one item at a time because the schedule was not usable, say why. If `begin_blocked` is not `null`, say that the budget stopped new items, and give its text. If `brake` is not `null`, say that the usage of the account lowered the limit, and give its text. If `paused_by` is not `null`, say that the run paused after that item, because it has `pause=after`. If `options_error` is not `null`, say that the run stopped before its item, and give its reason. Give each `STATE init` warning that you kept.
 11. If the instructions have `After run`, also say what happened to that step: done, failed with its reason, or skipped because of `--stop-after`. A failed step does not change the item commits. If the step ran, give the current branch from `git branch --show-current`.
 

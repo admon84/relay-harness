@@ -41,6 +41,7 @@ LOCK_TIMEOUT_SECONDS = 10.0
 LOCK_RETRY_SECONDS = 0.05
 
 STATUS_BY_MARK = {" ": "queued", "~": "in_progress", "x": "done", "!": "blocked"}
+PENDING_MARKS = ("~", " ")  # in run order: an item in progress comes first
 MARK_BY_FINISH_STATUS = {"done": "x", "blocked": "!"}
 
 _ITEM_LINE = re.compile(r"- \[([ ~x!])\] ")
@@ -140,7 +141,7 @@ def pending_items(items: list[Item], skip: frozenset[str] = frozenset()) -> list
     Items whose id is in `skip` are passed over. A run uses this to leave an
     item in progress (for example with --stop-after) without picking it again.
     """
-    return [item for wanted in ("~", " ") for item in items if item.mark == wanted and item.id not in skip]
+    return [item for wanted in PENDING_MARKS for item in items if item.mark == wanted and item.id not in skip]
 
 
 def next_item(items: list[Item], skip: frozenset[str] = frozenset()) -> Item | None:
@@ -161,12 +162,35 @@ def _orphan_option_lines(lines: list[str], items: list[Item]) -> list[str]:
     ]
 
 
-def queue_problems(text: str) -> list[str]:
-    """Everything that stops a run before its first item. Done and blocked items are not tested."""
+def _split_groups(items: list[Item]) -> list[str]:
+    """Groups whose items are not next to each other. A gap would change the order of the work."""
+    problems = []
+    last: dict[str, int] = {}
+    in_file_order = [item for item in items if item.mark in PENDING_MARKS]
+    for position, item in enumerate(in_file_order):
+        group = item.parsed.options.group
+        if group is None:
+            continue
+        if group in last and last[group] != position - 1:
+            problems.append(
+                f"line {item.line} ({item.title}): the items of group `{group}` must be next to each other in the queue"
+            )
+        last[group] = position
+    return problems
+
+
+def layout_problems(text: str) -> list[str]:
+    """The option problems that no single item holds."""
     lines = split_lines(text)
     items = parse_items(lines)
+    return _orphan_option_lines(lines, items) + _split_groups(items)
+
+
+def queue_problems(text: str) -> list[str]:
+    """Everything that stops a run before its first item. Done and blocked items are not tested."""
+    items = parse_items(split_lines(text))
     problems = [problem for item in pending_items(items) for problem in _item_problems(item)]
-    return problems + _orphan_option_lines(lines, items)
+    return problems + layout_problems(text)
 
 
 def make_slug(title: str) -> str:
@@ -297,7 +321,13 @@ def add_item(text: str, body: str) -> str:
         new_lines.append(eol)  # keep a blank line before the Done heading
     if index > 0 and not _strip_eol(lines[index - 1])[1]:
         lines[index - 1] += eol  # the file did not end with a newline
-    return "".join(lines[:index] + new_lines + lines[index:])
+    new_text = "".join(lines[:index] + new_lines + lines[index:])
+    if len(_split_groups(parse_items(split_lines(new_text)))) > len(_split_groups(parse_items(split_lines(text)))):
+        raise QueueError(
+            "the items of a group must be next to each other in the queue, so the queue did not change."
+            " Edit QUEUE.md to put the new item beside its group"
+        )
+    return new_text
 
 
 def clean_done(text: str) -> tuple[str, list[str]]:

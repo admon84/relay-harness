@@ -34,7 +34,7 @@ INTEGRATION_FAILURES = ("conflict", "check-failed")
 INTEGRATION_CHECK_AGENT = "integration-checker"
 # The stages of each profile, in order, are in `relay_options.PROFILES`.
 PRE_REVIEW_STAGES = ("brief", "plan", "impl")
-POST_REVIEW_STAGES = ("test_guide", "retro")
+POST_REVIEW_STAGES = ro.LATE_STAGES
 BRANCH_REVIEW_STAGE = "branch_review"
 DONE_STAGES = PRE_REVIEW_STAGES + POST_REVIEW_STAGES + (BRANCH_REVIEW_STAGE,)
 STOP_AFTER_CHOICES = PRE_REVIEW_STAGES
@@ -111,6 +111,7 @@ class ItemState:
     commit: str | None = None
     integration_failures: tuple[str, ...] = ()
     options: ro.Options | None = None  # None until `init` stores them
+    landed: bool = False  # a grouped item whose code is on the run branch, before its late stages
 
     # Each loop is stored in the field named after its stage, so LOOPS and the
     # fields of this class must change together.
@@ -143,6 +144,8 @@ class ItemState:
         }
         if self.options is not None:
             data["options"] = self.options.to_json()
+        if self.landed:
+            data["landed"] = True
         return data
 
     @classmethod
@@ -154,12 +157,13 @@ class ItemState:
             commit=data.get("commit"),
             integration_failures=tuple(data.get("integration_failures", ())),
             options=ro.Options.from_json(data["options"]) if "options" in data else None,
+            landed=bool(data.get("landed", False)),
         )
 
 
 @dataclass(frozen=True)
 class Step:
-    stage: str  # a stage name, "fix", "finish", "stop", or "blocked"
+    stage: str  # a stage name, "fix", "finish", "close", "stop", or "blocked"
     reason: str | None = None
 
     def to_json(self) -> dict:
@@ -170,7 +174,11 @@ def next_step(state: ItemState, stop_after: str | None = None) -> Step:
     if len(state.integration_failures) >= MAX_INTEGRATION_FAILURES:
         failures = ", ".join(state.integration_failures)
         return Step("blocked", f"the item did not fit the run branch twice ({failures}). See integration.md")
+    if state.landed:
+        stop_after = None  # the code is on the run branch already
     for stage in state.settings.stages:
+        if _waits_for_landing(state, stage):
+            break
         step = _pending_step(state, stage)
         if step is None:
             continue
@@ -180,7 +188,12 @@ def next_step(state: ItemState, stop_after: str | None = None) -> Step:
         return step
     if stop_after and stop_after in state.completed:
         return Step("stop", f"stopped after {stop_after}")
-    return Step("finish")
+    # `finish` integrates the item. `close` marks an item done that was integrated earlier.
+    return Step("close" if state.landed else "finish")
+
+
+def _waits_for_landing(state: ItemState, stage: str) -> bool:
+    return state.settings.group is not None and not state.landed and stage in ro.LATE_STAGES
 
 
 def _pending_step(state: ItemState, stage: str) -> Step | None:
@@ -277,7 +290,11 @@ def reset_for_retry(state: ItemState) -> ItemState:
     again. The brief and the plan stay, because the user's answer is read by
     every stage agent through the decision policy. Both review loops must
     reset, or an item that used up its rounds could never run again.
+
+    A grouped item whose code is on the run branch keeps it, and runs only its late stages again.
     """
+    if state.landed:
+        return replace(state, completed=tuple(stage for stage in state.completed if stage not in ro.LATE_STAGES))
     kept = tuple(stage for stage in state.completed if stage in ("brief", "plan"))
     return ItemState(completed=kept)
 
@@ -534,13 +551,18 @@ def stage_timeline(state: ItemState, stop_after: str | None = None) -> list[dict
         unreachable = stages[stages.index(entries[-1]["stage"]) + 1 :]
         return entries + [_stage_entry(stage, "skipped") for stage in unreachable]
     label = "next"
-    while step.stage not in ("finish", "stop"):
-        loop = LOOP_BY_FIX_STAGE.get(step.stage)
-        extra = {"round": state.loop(loop).rounds + 1} if loop else {}
-        entries.append(_stage_entry(step.stage, label, **extra))
-        state = _assume_success(state, step.stage)
+    while step.stage not in ("close", "stop"):
+        if step.stage == "finish":
+            if state.settings.group is None or state.landed:
+                break
+            state = replace(state, landed=True)  # the late stages of a group follow its integration
+        else:
+            loop = LOOP_BY_FIX_STAGE.get(step.stage)
+            extra = {"round": state.loop(loop).rounds + 1} if loop else {}
+            entries.append(_stage_entry(step.stage, label, **extra))
+            state = _assume_success(state, step.stage)
+            label = "planned"
         step = next_step(state, stop_after)
-        label = "planned"
     return entries
 
 
@@ -681,6 +703,7 @@ def render_dry_run(
     entries: list[tuple[rq.Item, ItemState]],
     settings: dict[str, tuple[str, str]],
     instructions: dict[str, str],
+    problems: list[str] | None = None,
 ) -> str:
     hook_lines = {hook: _dry_run_line(hook, HOOK_AGENT, settings) for hook in instructions}
     lines = [hook_lines[ri.BEFORE_RUN]] if ri.BEFORE_RUN in hook_lines else []
@@ -697,6 +720,8 @@ def render_dry_run(
         ]
     if ri.AFTER_RUN in hook_lines:
         lines.append(hook_lines[ri.AFTER_RUN])
+    if problems:
+        lines += ["", "A run stops before its first item:"] + [f"  {problem}" for problem in problems]
     lines.append("")
     for spec in LOOPS:
         lines.append(
@@ -714,7 +739,7 @@ def render_dry_run(
 class ReportRow:
     id: str
     title: str
-    outcome: str  # done, blocked, or stopped
+    outcome: str  # done, blocked, stopped, or landed
     commit: str | None = None
     reviews: int = 0
     fix_rounds: int = 0
@@ -727,6 +752,8 @@ class ReportRow:
     proposals: list[str] = field(default_factory=list)
     profile: str = "full"
     has_branch_review: bool = False
+    group: str | None = None
+    landed: bool = False  # the commit of a grouped item is on the run branch
 
 
 def _count_decisions(folder: Path) -> int:
@@ -760,7 +787,7 @@ def read_list_section(path: Path, heading: str) -> list[str]:
 def collect_report_row(item: rq.Item, items_dir: Path) -> ReportRow:
     folder = items_dir / (item.id or "")
     state = read_state(folder)
-    outcome = {"done": "done", "blocked": "blocked"}.get(item.status, "stopped")
+    outcome = {"done": "done", "blocked": "blocked"}.get(item.status, "landed" if state.landed else "stopped")
     return ReportRow(
         id=item.id or "",
         title=item.title,
@@ -777,12 +804,14 @@ def collect_report_row(item: rq.Item, items_dir: Path) -> ReportRow:
         proposals=read_list_section(folder / RETRO_FILE, PROPOSALS_HEADING),
         profile=state.settings.profile,
         has_branch_review=(folder / BRANCH_REVIEW_FILE).exists(),
+        group=state.settings.group,
+        landed=state.landed,
     )
 
 
 def render_report(run_id: str, branch: str, rows: list[ReportRow], paused: bool = False) -> str:
     lines = [f"# Run report: {run_id}", "", f"Branch: `{branch}`. Nothing was pushed.", ""]
-    if any(row.commit and row.outcome != "done" for row in rows):
+    if any(row.commit and row.outcome != "done" and not row.landed for row in rows):
         lines += ["The commit of a blocked or stopped item is on its `relay/item-` branch, not on this one.", ""]
     if paused:
         lines += ["The run paused on request. Run `/relay:run` to continue with the next item.", ""]
@@ -803,6 +832,18 @@ def render_report(run_id: str, branch: str, rows: list[ReportRow], paused: bool 
         lines += ["", "## Quality debt", ""]
         lines += ["These items are committed with open quality findings. The last round of each file lists them.", ""]
         lines += [f"- {row.id}: `.relay/items/{row.id}/{QUALITY_FILE}`" for row in debt]
+    groups: dict[str, list[str]] = {}
+    for row in rows:
+        if row.group:
+            groups.setdefault(row.group, []).append(row.id)
+    if groups:
+        lines += ["", "## Groups", ""]
+        lines += [f"- `{name}`: {', '.join(ids)}" for name, ids in groups.items()]
+    waiting = [row for row in rows if row.outcome == "landed"]
+    if waiting:
+        lines += ["", "## Waiting for their group", ""]
+        lines += ["The code of these items is on the run branch. Their test guide is not written yet.", ""]
+        lines += [f"- {row.id}: run `/relay:run` again to continue." for row in waiting]
     unreviewed = [row for row in rows if row.profile == "quick" and row.commit]
     if unreviewed:
         lines += ["", "## Not reviewed", ""]
@@ -925,7 +966,8 @@ def run(args: argparse.Namespace) -> None:
             for item in rq.pending_items(items)
         ]
         instructions = ri.read_instructions(root / ri.INSTRUCTIONS_FILE)
-        print(render_dry_run(entries, load_agent_settings(args.agents), instructions), end="")
+        problems = rq.layout_problems(rq.read_queue(args.queue))
+        print(render_dry_run(entries, load_agent_settings(args.agents), instructions, problems), end="")
     elif args.command == "init":
         item = _items_by_id(args.queue).get(args.folder.name)
         if item is None:

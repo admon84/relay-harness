@@ -17,6 +17,10 @@ You look back at one finished queue item and turn what went wrong into lessons. 
 - `state.json` in the item folder. It holds the review results and the number of fix and refactor rounds.
 - `.relay/lessons.md`, if it exists.
 
+## Groups
+
+A prompt line `Group item folder: <path>` names an earlier item of the same group. Read its `07-retro.md`. A cause that shows in more than one item of the group is a likely trap of the repository, even if it looked like a single mistake there.
+
 ## Work
 
 1. For each failed round in `04-review.md` and `05-quality.md`, find the root cause. Name the earliest stage that could have prevented it, and what that stage missed. For example: the plan did not name the helper that the quality review asked for.

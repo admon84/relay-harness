@@ -5,6 +5,7 @@ import tempfile
 import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from datetime import date
 from io import StringIO
 from pathlib import Path
@@ -277,7 +278,7 @@ class IntegrationTests(RepositoryTest):
         self.git("rm", "-q", "--cached", "QUEUE.md")
         self.commit("Ignore Relay records")
         tip = self.git("rev-parse", "HEAD")
-        self.assertEqual(self.land(), {"commit": None})
+        self.assertEqual(self.land(), {"commit": None, "open": False})
         self.assertEqual(self.git("rev-parse", "HEAD"), tip)
 
 
@@ -503,6 +504,81 @@ class ProfileTests(RepositoryTest):
         self.land()
 
         self.assertFalse((self.root / rs.ITEMS_DIR / ITEM / rs.SCOPE_FILE).exists())
+
+
+class GroupTests(RepositoryTest):
+    def setUp(self):
+        super().setUp()
+        self.folder = self.root / rs.ITEMS_DIR / ITEM
+        rs.write_state(self.folder, rs.ItemState(options=ro.Options((("group", "ui"),))))
+
+    def land_member(self):
+        path = self.start_item()
+        self.write("new.txt", "work\n", path)
+        return path, self.land()
+
+    def queue_line(self):
+        return (self.root / "QUEUE.md").read_text(encoding="utf-8").splitlines()[0]
+
+    def finish_late_stages(self, commit):
+        state = rs.read_state(self.folder)
+        rs.write_state(self.folder, replace(state, completed=("impl",), commit=commit))
+
+    def test_a_grouped_item_lands_and_stays_in_progress(self):
+        _, result = self.land_member()
+
+        self.assertTrue(result["open"])
+        self.assertTrue(self.queue_line().startswith("- [~] A"))
+        self.assertTrue(rs.read_state(self.folder).landed)
+        self.assertIn("new.txt", self.changed_in_head())
+
+    def test_close_marks_it_done_and_commits_its_records(self):
+        self.land_member()
+        self.write(f".relay/items/{ITEM}/06-manual-test.md", "# Test\n")
+
+        result = wt.close(self.root, ITEM, RUN_BRANCH)
+
+        self.assertIsNotNone(result["commit"])
+        self.assertTrue(self.queue_line().startswith("- [x] A"))
+        self.assertIn(f".relay/items/{ITEM}/06-manual-test.md", self.changed_in_head())
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_close_refuses_an_item_that_is_not_on_the_run_branch(self):
+        self.start_item()
+
+        with self.assertRaisesRegex(wt.WorktreeError, "cannot close"):
+            wt.close(self.root, ITEM, RUN_BRANCH)
+
+    def test_save_commits_nothing_for_an_integrated_item(self):
+        path, _ = self.land_member()
+        self.write("stray.txt", "x\n", path)
+
+        self.assertEqual(wt.save(self.root, ITEM, wip=True), {"commit": None})
+
+    def test_a_removed_worktree_comes_back_with_the_changes_of_the_item(self):
+        _, result = self.land_member()
+        self.finish_late_stages(result["commit"])
+        wt.remove(self.root, ITEM)
+
+        again = wt.create(self.root, ITEM, RUN_ID, RUN_BRANCH)
+
+        self.assertEqual(again["outcome"], "ready")
+        changed = self.git("diff", "--name-only", again["base"], cwd=again["path"])
+        self.assertIn("new.txt", changed.splitlines())
+
+    def test_a_refused_commit_leaves_the_item_unlanded(self):
+        path = self.start_item()
+        self.write("new.txt", "work\n", path)
+        wt.prepare(self.root, ITEM, RUN_BRANCH)
+        hook = self.root / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+
+        with self.assertRaises(wt.WorktreeError):
+            wt.land(self.root, ITEM, RUN_BRANCH)
+
+        self.assertFalse(rs.read_state(self.folder).landed)
+        self.assertEqual(self.git("status", "--porcelain", "--", ".", ":(exclude).relay", ":(exclude)QUEUE.md"), "")
 
 
 if __name__ == "__main__":
