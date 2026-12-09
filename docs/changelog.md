@@ -4,7 +4,12 @@ Record each change to a prompt, and why. Start each entry with the plugin versio
 
 ## 0.11.0 - 2026-12-09 (parallel runs, not released)
 
-One real run tested the serial run in worktrees. No real run tested anything else in this entry. The designs are in `docs/parallel-run-design.md` and `docs/parallel-run-round-2-design.md`.
+One real run on 2026-12-09 tested the parallel run. The designs are in `docs/parallel-run-design.md` and `docs/parallel-run-round-2-design.md`.
+
+- The run used a scratch repository with three items and `--budget 6`. Two items touched different files, and the third touched the file of the first. All three items reached `[x]`, each with one commit, in queue order. The run took 8.9 minutes and the session spent $4.12. It left no worktree and no run lock, the main checkout was clean, and no hook refused a call.
+- The scheduler agent made the third item wait with `after` on the first. The first two items ran at the same time (at most 2 agents at once). The integration checker ran once, for the second item, because the first item had moved the run branch.
+- The Relay hook wrote the session cost and the usage windows to `.git/relay/session.json` in a real session. The budget worked from them: the report says that the run spent $3.98 of $6.00. `outcome.json` and the report section `Parallel run` were written.
+- That run did not cover these parts: the wait on `scope.json` and the plan written again (the scheduler used `after` instead), a conflict, a fix round, a blocked item, `/relay:stop`, `TaskStop`, the loop guard on a real error, a budget that stops new items, the usage brake, `--parallel`, and the target branch. The status panel needs a session with a screen, so it was not seen either.
 
 - Items that touch different files now run at the same time, up to 3 by default. `max_parallel` in `.relay/config.json` and `--parallel N` set the limit, from 1 to 5. A value outside that range stops the run. `--parallel 1` runs one item at a time.
 - The new agent `relay:scheduler` reads all items of the run before it starts. It writes `.relay/runs/<run id>/schedule.json` with these facts for each item: the earlier items that it needs, whether it must run alone, and one reason. If the file is missing or wrong, the run goes one item at a time.

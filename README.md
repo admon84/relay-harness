@@ -140,8 +140,7 @@ These parts are not tested on a real item:
 - the 0.9.0 commit messages, and the review of a work-in-progress commit by its stored hash
 - the current layout of the status panel, in a terminal or in Claude Desktop
 - the project instructions of 0.10.0, and the status panel during their steps
-- the parallel run of 0.11.0: the scheduler agent, `scope.json`, background stage agents, the integration checker, the budget, the usage brake, the loop guard, `/relay:stop`, and the target branch
-- the integration checker, a conflict, a refusal by the write guard, and a blocked or stopped item in the worktrees of 0.11.0 (one real run covered two items that went through without a problem)
+- the parts of the parallel run of 0.11.0 that one real run of three items did not reach: the wait on `scope.json` and the plan written again, a conflict, a fix round, a blocked item, `/relay:stop`, the loop guard on a real error, a budget that stops new items, the usage brake, `--parallel`, the target branch, and the status panel with several items
 - the install from GitHub
 - macOS and Linux
 
