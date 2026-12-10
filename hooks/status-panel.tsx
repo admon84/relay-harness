@@ -1,10 +1,12 @@
-// A live band above the prompt for `/relay:run`. It only watches: every hook passes its
-// event on unchanged, and the one process it starts, `relay_state.py status`, only reads.
+// A live band above the prompt for `/relay:run`, and the alerts of that run. It only watches: every
+// hook passes its event on unchanged, and the one process it starts, `relay_state.py status`, only reads.
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import type { RelayStatus } from '../types'
+import { alertsFor, NO_SNAPSHOT, sendAlerts } from './alerts'
+import type { Snapshot } from './alerts'
 import { marksSvg } from './mark-svg'
 import { writeSession } from './session-file'
 import { AGENT_PREFIX, parseItemId, parseRunArgs, reduce, statusArgs, toView } from './status-model'
@@ -25,6 +27,8 @@ let timer: Timer | null = null
 let refreshing: Promise<void> | null = null
 let isStale = false
 let python: string | null = null
+// What the last look at the run showed. A reload starts it over, so an old block does not alert again.
+let seen: Snapshot = NO_SNAPSHOT
 
 async function dispatch($: EngineInterface, event: RunEvent) {
   await update($, runAtom, run => reduce(run, event))
@@ -79,11 +83,22 @@ async function readStatus($: EngineInterface) {
   await dispatch($, { type: 'statusRead', status })
 }
 
+async function alertChanges($: EngineInterface) {
+  const run = await read($, runAtom)
+  const status = await read($, statusAtom)
+  const now = { phase: run?.phase ?? null, max: run?.max ?? null, status }
+
+  const alerts = alertsFor(seen, now)
+  seen = now
+  await sendAlerts($, alerts)
+}
+
 async function drainRefreshes($: EngineInterface) {
   try {
     while (isStale) {
       isStale = false
       await readStatus($)
+      await alertChanges($)
     }
   } finally {
     refreshing = null
@@ -180,6 +195,7 @@ export const register: Register = on => {
       const left = (await read($, statusAtom))?.left ?? 0
       await dispatch($, { type: 'turnEnded', reason: e.reason, left })
       await syncTimer($)
+      await alertChanges($) // the run can end here, after the last read
     }
 
     return next(e)

@@ -204,6 +204,50 @@ describe('events', () => {
     await clock.settle()
   })
 
+  test('a blocked item and the end of the run raise a notification each', async ($, on) => {
+    const { clock, world } = engine(on)
+    const sent: { text: string; title?: string }[] = []
+    on('ui.notify', (_, e) => {
+      sent.push({ text: e.text, title: e.title })
+      return { value: { isSent: false, reason: 'disabled' } }
+    })
+
+    await command($)
+    await clock.settle()
+    world.status = { ...world.status, items: [item('blocked', ['[brief]', '-plan'])] }
+    await clock.advance(5000)
+    await spawn($)
+    await report($)
+    await turnEnd($)
+    await clock.settle()
+
+    expect(sent).toEqual([
+      { title: 'Relay', text: `Item ${ID} is blocked: ${RUNNING.title}. See .relay/items/${ID}/blocked.md.` },
+      { title: 'Relay', text: 'Relay run finished: 1 blocked, 2 left.' },
+    ])
+  })
+
+  test('a rejected alert shows a toast and does not disturb the run', async ($, on) => {
+    const { clock, world } = engine(on)
+    const toasts: string[] = []
+    on('ui.notify', () => ({ deny: 'no alerts here' }))
+    on('ui.toast', (_, e) => {
+      toasts.push(e.text)
+      return { value: undefined as never }
+    })
+
+    await command($)
+    await clock.settle()
+    world.status = { ...world.status, items: [item('blocked', ['[brief]', '-plan'])] }
+    await clock.advance(5000)
+    await clock.settle()
+
+    expect(toasts.length).toBe(1)
+    expect(toasts[0]).toMatch(/could not send an alert: .*no alerts here/)
+    expect(await spawn($)).toEqual({ model: 'claude-sonnet-5-5', agentId: 'a1' })
+    await clock.settle()
+  })
+
   for (const failure of ['missing', 'broken'] as const) {
     test(`uses python when python3 is ${failure}, and looks for it only once`, async ($, on) => {
       const { clock, world } = engine(on)
