@@ -4,7 +4,7 @@ Relay is a Claude Code plugin. It turns a Markdown queue of work items into a br
 
 Use Relay to work through a list of small changes without a prompt for each step.
 
-> **Warning:** Relay runs agents that change code and commit without asking you first. Use it only in a git repository with a clean working tree.
+> **Warning:** Relay runs agents that change code and commit without asking you first. Use it only in a git repository. Commit your work first, because Relay refuses uncommitted changes unless you [allow them](docs/usage.md#uncommitted-files).
 
 ## Requirements
 

@@ -69,12 +69,12 @@ If `--dry-run` is set, run `STATE dry-run --agents "${CLAUDE_PLUGIN_ROOT}/agents
 
 From here on, every way to end the run includes `STATE unlock --owner ${CLAUDE_SESSION_ID}` as its last command.
 
-2. Run `git status --porcelain -- . ":(exclude)QUEUE.md" ":(exclude).relay"`. If it prints anything, stop and tell the user to commit, stash, or discard those changes. Do not continue.
+2. Run `WORKTREE check`. It accepts the Relay records and the files that `allow_uncommitted` in `.relay/config.json` names. If it exits with an error, show the error and stop. Do not continue.
 3. Run `relay-script instructions`. It prints a JSON object that holds the text of each hook point that has one. If it exits with an error, show the error and stop. Do not run it again. If an item changes the file, this text still applies to the whole run.
 4. Run `STATE pause --clear`, then `STATE stop-item --clear`. A pause request or a stop request from before this run does not apply to it.
 5. If the object has `Before run`, run that step.
    - If it fails, tell the user the reason and the current branch. Stop, and start no item.
-   - Then repeat the `git status` command of step 2. If it prints anything, stop and tell the user that the `Before run` step left those changes.
+   - Then run `WORKTREE check` again. If it exits with an error, show the error, say that the `Before run` step left those changes, and stop.
 6. Run `WORKTREE branch`. If the user gave `--branch`, add `--target NAME`. It chooses the branch that collects the items, and switches to it. It prints the `branch` and the `run_id`. If it exits with an error, run `STATE unlock --owner ${CLAUDE_SESSION_ID}`, show the error, and stop.
 7. `<branch>` is the `branch` that it printed, and `<run id>` is its `run_id`.
 8. Run `QUEUE validate`. It tests the options of each item to run. If it exits with an error, run `STATE unlock --owner ${CLAUDE_SESSION_ID}`, show the error, and stop.

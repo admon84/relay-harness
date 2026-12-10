@@ -25,7 +25,7 @@ The prompt holds these lines:
 4. If a step fails, or you cannot tell what it asks for, stop. Do not guess, and do not work around the failure.
 5. If the instructions name no final branch, return to your starting branch.
 
-For `Before run`, leave no uncommitted changes outside `QUEUE.md` and `.relay/`. If you leave such a change, the run does not start.
+For `Before run`, add no uncommitted changes outside `QUEUE.md` and `.relay/`, because such a change can stop the run. Some files can be uncommitted before you start, because the project allows them. Leave them as they are: do not commit, stash, or discard them.
 
 ## Limits
 
