@@ -289,6 +289,11 @@ def reopen_item(text: str, item_id: str) -> str:
     return _move_item(text, item_id, "x", "~", "reopen")
 
 
+def requeue_item(text: str, item_id: str) -> str:
+    """Put a blocked item back in the queue. The next run retries it from the item folder."""
+    return _move_item(text, item_id, "!", " ", "go back to the queue")
+
+
 def _detect_eol(text: str) -> str:
     return "\r\n" if "\r\n" in text else "\n"
 

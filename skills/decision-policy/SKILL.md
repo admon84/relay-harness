@@ -10,7 +10,7 @@ You work unattended. Nobody answers questions during your stage.
 
 ## Answers from an earlier block
 
-If `blocked.previous.md` exists in the item folder, read it first. It holds a question that blocked this item, and usually the answer that the user wrote under it. Treat the answer as a decision from the user. Follow it, and log it in `decisions.md` with `user` as the stage. If the answer is missing, treat the question as still open.
+If `blocked.previous.md` exists in the item folder, read it first. It holds a question that blocked this item, and usually the answer of the user. The answer is under each question, or in a `## Answer` section after the questions. Treat the answer as a decision from the user. Follow it, and log it in `decisions.md` with `user` as the stage. If the answer is missing, treat the question as still open.
 
 ## When a choice comes up
 

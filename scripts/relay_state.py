@@ -58,6 +58,7 @@ BRANCH_REVIEW_FILE = "08-branch-review.md"
 SCOPE_FILE = "scope.json"
 MIN_EVIDENCE_CHARS = 3
 COMMIT_MESSAGE_FILE = "commit-message.txt"
+ANSWER_HEADING = "## Answer"
 INTEGRATION_FILE = "integration.md"
 COMMIT_TITLE_MAX_LENGTH = 72
 WIP_TITLE_SUFFIX = " (work in progress)"
@@ -447,6 +448,29 @@ def _lock_holder(lock: Path) -> dict | None:
         return {"owner": str(holder["owner"]), "started": started, "heartbeat": str(holder.get("heartbeat", started))}
     except (ValueError, TypeError, KeyError) as error:
         raise StateError(f"cannot read {lock}: {error}. If no run is active, run `state unlock --force`") from error
+
+
+def answer_blocked(root: Path, queue_file: Path, item_id: str, answer: str) -> dict:
+    """Write the answer of the user into blocked.md, and put the blocked item back in the queue.
+
+    Every refusal comes before the first write, so a refusal changes neither file. The next run
+    moves blocked.md to blocked.previous.md, where each stage agent reads the answer as a decision.
+    """
+    text = answer.strip()
+    if not text:
+        raise StateError("the answer is empty")
+    holder = _lock_holder(rq.lock_path(root, RUN_LOCK_FILE))
+    if holder:
+        raise StateError(f"a run that started at {holder['started']} holds the run lock. Answer after it ends")
+    note = root / ITEMS_DIR / item_id / "blocked.md"
+    with rq.queue_lock(queue_file):
+        new_queue = rq.requeue_item(rq.read_queue(queue_file), item_id)
+        if not note.is_file():
+            raise StateError(f"{note} does not exist, so item {item_id} has no question to answer")
+        question = note.read_text(encoding="utf-8").rstrip()
+        rq.write_text(note, f"{question}\n\n{ANSWER_HEADING}\n\n{text}\n")
+        rq.write_text(queue_file, new_queue)
+    return {"id": item_id, "status": "queued"}
 
 
 def touch_run_lock(lock: Path, now: datetime) -> None:
@@ -997,6 +1021,9 @@ def build_parser() -> argparse.ArgumentParser:
     status.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
     status.add_argument("--items", default="", help="comma-separated item ids of this run")
     status.add_argument("--stop-after", choices=STOP_AFTER_CHOICES)
+    answer = commands.add_parser("answer", help="answer a blocked item from standard input, and queue it again")
+    answer.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
+    answer.add_argument("id", help="the id of the blocked item")
     overview = commands.add_parser("overview", help="print the pending items and queue errors as JSON; changes nothing")
     overview.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
     return parser
@@ -1051,6 +1078,8 @@ def run(args: argparse.Namespace) -> None:
             rq.print_json({"stop_requested": args.id})
         else:
             raise StateError("stop-item needs the id of an item, or --clear")
+    elif args.command == "answer":
+        rq.print_json(answer_blocked(_project_root(args.queue), args.queue, args.id, sys.stdin.read()))
     elif args.command == "lock-info":
         rq.print_json(lock_info(rq.lock_path(_project_root(args.queue), RUN_LOCK_FILE), datetime.now()))
     elif args.command == "lock":

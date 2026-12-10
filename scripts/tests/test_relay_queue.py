@@ -439,6 +439,17 @@ class ReopenTests(unittest.TestCase):
             rq.reopen_item("- [~] A  <!-- id: a -->\n", "a")
 
 
+class RequeueTests(unittest.TestCase):
+    def test_requeue_queues_a_blocked_item_and_drops_the_note(self):
+        blocked = rq.finish_item("- [~] A  <!-- id: a -->\n  details\n", "a", "blocked")
+        self.assertEqual(rq.requeue_item(blocked, "a"), "- [ ] A  <!-- id: a -->\n  details\n")
+
+    def test_requeue_refuses_each_mark_other_than_blocked(self):
+        for mark in (" ", "~", "x"):
+            with self.subTest(mark=mark), self.assertRaisesRegex(rq.QueueError, "cannot go back to the queue"):
+                rq.requeue_item(f"- [{mark}] A  <!-- id: a -->\n", "a")
+
+
 class FileLockTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
