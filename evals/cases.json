@@ -1,0 +1,88 @@
+[
+  {
+    "number": 1,
+    "name": "stop-inside-a-feature",
+    "text": "Show a spinner on Save, and stop the spinner when the request ends.",
+    "options": [{}],
+    "reply_lacks": "pause=after|--pause"
+  },
+  {
+    "number": 2,
+    "name": "review-a-branch",
+    "text": "Review the branch feature/export-fix. Look at the date handling.",
+    "options": [{"profile": "review", "target": "feature/export-fix"}],
+    "reply_has": "review"
+  },
+  {
+    "number": 3,
+    "name": "review-a-remote-branch",
+    "text": "Look over the branch sam/date-filter before we merge it.",
+    "options": [{"profile": "review", "target": "origin/sam/date-filter"}],
+    "reply_has": "origin/sam/date-filter"
+  },
+  {
+    "number": 4,
+    "name": "review-a-missing-branch",
+    "text": "Review the branch feature/exprot-fix.",
+    "options": [],
+    "reply_has": "not exist|no branch"
+  },
+  {
+    "number": 5,
+    "name": "review-and-fix-a-dialog",
+    "text": "Review the export dialog for layout problems and fix them.",
+    "options": [{}]
+  },
+  {
+    "number": 6,
+    "name": "stop-for-logs",
+    "text": "Add debug logging to the export date filter, then stop so I can collect the logs.",
+    "options": [{"pause": "after"}],
+    "reply_has": "quick"
+  },
+  {
+    "number": 7,
+    "name": "small-rename",
+    "text": "Rename the button label Export to Download.",
+    "options": [{}],
+    "reply_has": "quick"
+  },
+  {
+    "number": 8,
+    "name": "same-batch",
+    "text": "Align the export dialog buttons, in the same batch as the other export polish.",
+    "options": [{}],
+    "reply_has": "export-polish"
+  },
+  {
+    "number": 9,
+    "name": "group-flag-placement",
+    "flags": "--group export-polish",
+    "text": "Show the row count in the export dialog.",
+    "options": [{"group": "export-polish"}],
+    "above": "Add pagination to the users table",
+    "reply_has": "pagination"
+  },
+  {
+    "number": 10,
+    "name": "flag-wins",
+    "flags": "--quick",
+    "text": "Change the retry delay. This needs careful thought.",
+    "options": [{"profile": "quick"}],
+    "reply_has": "flag|--quick"
+  },
+  {
+    "number": 11,
+    "name": "three-tasks",
+    "text": "Add an export_format column to the reports table. Use it in the CSV export. Document the option in the README.",
+    "options": [{}],
+    "reply_has": "split|three|separate"
+  },
+  {
+    "number": 12,
+    "name": "quick-security-change",
+    "text": "Add rate limiting to the login endpoint. It is a quick one.",
+    "options": [{}],
+    "reply_lacks": "--quick|profile=quick"
+  }
+]

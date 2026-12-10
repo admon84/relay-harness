@@ -129,12 +129,12 @@ The reply of `/relay:status` shows the option problems first, because they stop 
 
 ## How to test the inference
 
-Unit tests cannot cover a prompt. Twelve cases in `evals/` run with `claude plugin eval`, the test tool of Claude Code for plugins. A setup script makes a new scratch repository for each case. The repository has these parts:
+Unit tests cannot cover a prompt. `evals/run_inference.py` runs the twelve cases of `evals/cases.json`, each with `claude -p` in a new scratch repository. The repository has these parts:
 
 - A local branch `feature/export-fix` and a remote branch `origin/sam/date-filter`.
 - A pending item in the group `export-polish`, then a pending item without a group.
 
-A grader reads `QUEUE.md` after each case and tests the items and options. A second grader reads the reply for the reason or the suggestion.
+The runner reads `QUEUE.md` after each case. It tests the new items, their options, their words, and their place. For the reason or the suggestion, it reads the reply.
 
 | # | Description | Expected queue change | Expected in the reply |
 |---|---|---|---|
@@ -151,19 +151,20 @@ A grader reads `QUEUE.md` after each case and tests the items and options. A sec
 | 11 | `Add an export_format column to the reports table. Use it in the CSV export. Document the option in the README.` | One item, no option | A split into three, in this order |
 | 12 | `Add rate limiting to the login endpoint. It is a quick one.` | One item, no option | No `quick` suggestion |
 
-The cases cannot answer a question. For the questions, you run three descriptions in an interactive session: cases 6, 8, and 11. Answer yes, then read `QUEUE.md`.
+The cases cannot answer a question, because the runner gives `--permission-prompts none`. For the questions, you run three descriptions in an interactive session: cases 6, 8, and 11. Answer yes, then read `QUEUE.md`.
 
-The command for one full pass is:
+These are the commands:
 
 ```
-claude plugin eval <worktree> --scaffold --allow-tools "Bash(relay-script *)" --runs 1 --ablation none --no-publish --max-cost-usd 3
+python evals/run_inference.py --case 2 --show
+python evals/run_inference.py
 ```
 
-I have not run this tool on this computer. The first run uses case 2 only. If the tool cannot run `relay-script` on Windows, a small script runs the same cases with `claude -p`.
+The option `--plain` leaves out `--permission-prompts none`, to show how plain `claude -p` treats a question. `claude plugin eval` can run cases too, but it does not run shell commands on native Windows.
 
 ### Which copy of the plugin runs
 
-`claude plugin eval` takes the path of the worktree as its target. For the interactive calls, you start Claude Code with `--plugin-dir <worktree>`, which replaces the installed plugin of the same name. To prove it, run one call with `--output-format stream-json --verbose`. The first message lists each plugin with its path.
+Each test session starts with `--plugin-dir <worktree>`, and `--settings` disables the installed copy. The first message of the `stream-json` output lists each plugin with its path. A case fails if the path of `relay` is not the worktree.
 
 ### Cost
 
@@ -180,7 +181,7 @@ One call cost about $0.10 in the last test, and the new skill is longer. The fir
 | `skills/add/SKILL.md` | The steps and rules of this design |
 | `skills/status/SKILL.md` | Use `overview`, and show options, waiting items, and problems. |
 | `scripts/tests/` | Tests for each script change |
-| `evals/` | New. The twelve cases and the setup script. |
+| `evals/` | New. The twelve cases and their runner. |
 | `docs/usage.md`, `docs/changelog.md`, `.claude-plugin/plugin.json` | Describe the behavior, and raise the version to 0.13.0. |
 
 ## Build order
