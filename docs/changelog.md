@@ -11,6 +11,7 @@ The scripts and the hooks have tests. A real test in `claude -p` covered the tim
 - The second run forced a slow proof command in the integration check, with a limit of 1 minute. It had no watch. `claude -p` exited during the check, and the run kept its lock. The Bash tool moved the proof command of the agent to the background after 120 seconds, and the exit stopped it.
 - `schedule busy --agent` and `schedule agent` now print `start_watch` too, and the run skill acts on it there.
 - The third run, with that change, passed. The watch woke the run, the run stopped the agent and blocked the item, and the run branch stayed clean. The `Notification` hook got the alert for the block and the alert for the end of the run.
+- A background command of the main session ran for 12 minutes in `claude -p` without a stop. No test ran a watch to the default limit of 60 minutes.
 - Not tested with a real model: `/relay:answer`, `/relay:clean --branches`, a notification in an interactive session, and a timeout of another stage.
 
 - The new skill `/relay:answer` answers a blocked item and puts it back in the queue, with the new command `relay-script state answer`. Before, the user edited the marker in `QUEUE.md` by hand, and a wrong edit can break the item id.
