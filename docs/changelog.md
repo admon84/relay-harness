@@ -4,14 +4,16 @@ Record each change to a prompt, and why. Start each entry with the plugin versio
 
 ## 0.13.0 - 2026-12-09 (smarter add, not released)
 
-The scripts have tests, and `claude -p` ran the inference cases of the add skill. No run answered a question. The design is in `docs/smart-add-design.md`.
+The scripts have tests, `claude -p` ran the inference cases of the add skill, and one interactive session answered its questions. The design is in `docs/smart-add-design.md`.
 
 - A first full pass on 2026-12-09 ran 12 descriptions with Sonnet, and 11 passed. One text of three sentences gave one item and no split offer. All paid calls of the day cost $2.49.
 - The split rule now names changes that can be built and tested one after another. After the change, that case and four others passed. The other seven cases did not run again.
 - That pass also showed replies that named a flag for a skipped option. A second `/relay:add` with the flag adds the item twice. The reply now gives the `relay:` line to write under the item.
 - A probe in plain `claude -p` cut one sentence into a title and a detail line, and changed a capital letter. The skill now forbids both. The same probe did not call `AskUserQuestion`.
 - The first test call ran the installed 0.12.0 script, because the test session inherited its folder on `PATH`. The runner now removes that folder. It also fails a case if the script of the checkout did not add the item.
-- Not tested: the questions and their answers, a split into several items, a branch that two remotes have, and `/relay:status`.
+- An interactive session then ran three descriptions with yes answers. The queue held `quick` and `pause=after` on the logging item, the grouped item inside its group, and three split items in dependency order.
+- The split wrote a new title for two parts, for example "Use export_format in the CSV export", and kept each sentence as the detail. The titles stay this way, because "Use it" alone does not say what "it" is.
+- Not tested: the question about a review that also fixes, a branch that two remotes have, and `/relay:status` with a model.
 
 - `/relay:add` sets `profile=review` and `pause=after` when the words state them. Before, only a typed flag set an option.
 - It asks before it sets `profile=quick` or `group`, because `quick` removes the code review and `group` delays the test guides. If nobody can answer, it adds only what was stated and lists the suggestions.
