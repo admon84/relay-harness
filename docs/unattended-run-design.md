@@ -1,6 +1,6 @@
 # Unattended runs and cleanup: design
 
-Status: the user approved all seven choices on 2026-12-09. Built in 0.14.0, not released, and no real run used it. It builds on 0.13.0 (`docs/smart-add-design.md`).
+Status: the user approved all seven choices on 2026-12-09. Built in 0.14.0. `docs/changelog.md` records the real test and the one change that it forced. It builds on 0.13.0 (`docs/smart-add-design.md`).
 
 ## Goal
 
