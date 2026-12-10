@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import datetime
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -276,6 +277,60 @@ class ReviewEvidenceTests(unittest.TestCase):
         bad = "## Round 1" + chr(10) + chr(10) + "| Criterion | Result | Evidence |" + chr(10) + "|---|---|---|" + chr(10)
         self.assertIsNone(self.problem(bad + chr(10) + GOOD_REVIEW.replace("Round 1", "Round 2")))
         self.assertIsNotNone(self.problem(GOOD_REVIEW + chr(10) + bad.replace("Round 1", "Round 2")))
+
+
+class AnswerTests(unittest.TestCase):
+    QUESTION = "# Blocked\n\nWhich date format?\n- ISO\n- US\n"
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name)
+        self.queue = self.root / "QUEUE.md"
+        self.queue.write_text("- [!] A  <!-- id: a; see blocked.md -->\n- [ ] B\n", encoding="utf-8")
+        self.note = self.root / ".relay" / "items" / "a" / "blocked.md"
+        self.note.parent.mkdir(parents=True)
+        self.note.write_text(self.QUESTION, encoding="utf-8")
+
+    def files(self):
+        return self.queue.read_text(encoding="utf-8"), self.note.read_text(encoding="utf-8")
+
+    def test_an_answer_goes_under_the_question_and_queues_the_item(self):
+        result = hs.answer_blocked(self.root, self.queue, "a", "  ISO, as in the API.\n")
+        self.assertEqual(result, {"id": "a", "status": "queued"})
+        queue, note = self.files()
+        self.assertEqual(queue, "- [ ] A  <!-- id: a -->\n- [ ] B\n")
+        self.assertEqual(note, self.QUESTION + "\n## Answer\n\nISO, as in the API.\n")
+
+    def assert_refused(self, item_id, answer, message):
+        before = self.files()
+        with self.assertRaisesRegex((hs.StateError, rq.QueueError), message):
+            hs.answer_blocked(self.root, self.queue, item_id, answer)
+        self.assertEqual(self.files(), before)
+
+    def test_an_empty_answer_is_refused(self):
+        self.assert_refused("a", " \n", "the answer is empty")
+
+    def test_an_answer_during_a_run_is_refused(self):
+        hs.acquire_run_lock(rq.lock_path(self.root, hs.RUN_LOCK_FILE), "run", datetime(2026, 12, 9, 10, 0, 0))
+        self.assert_refused("a", "ISO", "holds the run lock")
+
+    def test_an_item_that_is_not_blocked_is_refused(self):
+        self.queue.write_text("- [!] A  <!-- id: a; see blocked.md -->\n- [~] B  <!-- id: b -->\n", encoding="utf-8")
+        self.assert_refused("b", "ISO", "is in_progress, so it cannot go back to the queue")
+
+    def test_an_item_without_a_question_is_refused(self):
+        self.note.unlink()
+        with self.assertRaisesRegex(hs.StateError, "has no question to answer"):
+            hs.answer_blocked(self.root, self.queue, "a", "ISO")
+        self.assertIn("- [!] A", self.queue.read_text(encoding="utf-8"))
+
+    def test_the_command_reads_the_answer_from_standard_input(self):
+        out = StringIO()
+        with patch("sys.stdin", StringIO("ISO\n")), redirect_stdout(out):
+            self.assertEqual(hs.main(["answer", "--queue", str(self.queue), "a"]), 0)
+        self.assertEqual(json.loads(out.getvalue())["status"], "queued")
+        self.assertTrue(self.files()[1].endswith("## Answer\n\nISO\n"))
 
 
 class HaltAndLockTests(unittest.TestCase):
