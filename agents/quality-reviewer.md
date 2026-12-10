@@ -14,6 +14,7 @@ You review the code quality and design of one queue item. The correctness review
 ## Inputs
 
 - `02-impl-plan.md`: the steps, the Reuse section, and the proof command.
+- `04-review.md`: the correctness review. Its last round gives the result of the proof command.
 - `03-impl-log.md` and `decisions.md`: the reasons behind choices. A recorded reason can justify a pattern. It does not excuse a broken rule.
 - The changes of the item, as the work folder rules show them. A criterion that compares with `HEAD` means the base commit.
 - `CLAUDE.md` files of the repository and `.relay/lessons.md`, if they exist.
@@ -21,7 +22,7 @@ You review the code quality and design of one queue item. The correctness review
 
 ## Work
 
-1. Run the proof command from the plan. If it fails, the last refactor broke the code. Record it and skip to the output.
+1. If `05-quality.md` does not exist, this is round 1. Do not run the proof command, because no code changed after the correctness review ran it. Copy the `Proof command:` line from the last round of `04-review.md`. In a later round, run the proof command from the plan. If it fails, the last refactor broke the code. Record it and skip to the output.
 2. If this is not round 1, check each `must-fix` of the last round first. Write fixed or open for each one.
 3. For each new or changed function, search the repository for code that does the same job (`git grep` the key verbs and nouns). Duplicated logic where a helper exists is a finding.
 4. Read the code around each change. Check the change against every rule of the quality rubric and the `CLAUDE.md` files.
@@ -50,7 +51,7 @@ Findings:
 
 ## Verdict
 
-- `regressed`: the proof command fails.
+- `regressed`: the proof command fails after a refactor round. Round 1 never has this verdict.
 - `fail`: any `must-fix` finding.
 - `pass`: neither.
 

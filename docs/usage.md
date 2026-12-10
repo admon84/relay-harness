@@ -262,7 +262,7 @@ Relay reads the options when an item starts, and the item keeps them until it en
 
 | Profile | Stages |
 |---|---|
-| `full` | brief, plan, implementation, review, quality, test guide, retro |
+| `full` | plan, implementation, review, quality, test guide, retro |
 | `quick` | implementation, test guide |
 | `review` | branch review |
 
@@ -322,7 +322,7 @@ If a run ends before the group is complete, the report lists the items under `Wa
 | `/relay:run` | Process every queued item. |
 | `/relay:run --max 3` | Stop after 3 items. |
 | `/relay:run --dry-run` | Print the stages, models, and hook points, and the option errors. Change nothing. |
-| `/relay:run --stop-after plan` | Stop each item after the brief and plan, so that you can read them first. Use `brief` or `impl` for other stop points. |
+| `/relay:run --stop-after plan` | Stop each item after the plan stage, so that you can read its brief and plan first. Use `impl` to stop after the code. |
 | `/relay:status` | Show the queue, the options and next stage of each pending item, the items that wait for their group, and the option errors that stop a run. |
 | `/relay:answer <id>` | Answer the question of a blocked item, and put the item back in the queue. |
 | `/relay:clean` | Move all done items out of `QUEUE.md` into `.relay/queue-archive.md`. |
@@ -346,7 +346,7 @@ A panel above the prompt shows the progress of `/relay:run`. The labels are dim,
 
 ```
 Relay   ●●○○○        task 2/5
-stage   ●●●●○○○      review
+stage   ●●●○○○       review
 title   Add retry backoff to the fetch client
 agent   reviewer · sonnet · 4 min
 ```
@@ -367,7 +367,7 @@ If a run has more than 20 items, each item mark stands for more than one item. A
 ## What a run does
 
 1. Relay does your `Before run` step, if you have one. Then it creates the branch `relay/run-<date>-<n>` from your current branch. If you already are on a `relay/run-` branch, it stays there. Each run has its own run id and report folder, so a later run on the same branch adds a number, for example `2026-12-09-1-2`.
-2. For each queued item, Relay makes a branch and a worktree from the run branch. In the worktree, a fresh agent writes the brief, then the plan, then the code. Another agent reviews the code against the acceptance criteria. A failed review sends the item back for a fix, two rounds at most.
+2. For each queued item, Relay makes a branch and a worktree from the run branch. In the worktree, a fresh agent writes the brief and the plan, and a second one writes the code. Another agent reviews the code against the acceptance criteria. A failed review sends the item back for a fix, two rounds at most.
 3. A quality reviewer then grades the design and code quality against the quality rubric and your `CLAUDE.md` files. A failed quality review sends the item back for a refactor, two rounds at most. If findings are still open after that, the item is committed with quality debt. If a refactor breaks the proof command, the item is blocked.
 4. An agent writes the manual test guide. A last agent writes a retro: it adds lessons to `.relay/lessons.md` and proposes changes to the Relay prompts.
 5. Each finished item gets one commit on the run branch. Its title and summary describe the code change, and they do not name the item. The run report is the place that connects an item to its commit hash. Relay never pushes. Then Relay removes the worktree and keeps the item branch.

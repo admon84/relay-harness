@@ -30,17 +30,18 @@ CONFIG_FILE = Path(".relay") / "config.json"
 RUN_LOCK_FILE = "RUN.lock"
 MAX_FIX_ROUNDS = 2
 MAX_INTEGRATION_FAILURES = 2
+# Versions before 0.15.0 wrote the brief in a stage of its own, before the plan.
+REMOVED_STAGES = frozenset({"brief"})
 INTEGRATION_FAILURES = ("conflict", "check-failed")
 INTEGRATION_CHECK_AGENT = "integration-checker"
 # The stages of each profile, in order, are in `relay_options.PROFILES`.
-PRE_REVIEW_STAGES = ("brief", "plan", "impl")
+PRE_REVIEW_STAGES = ("plan", "impl")
 POST_REVIEW_STAGES = ro.LATE_STAGES
 BRANCH_REVIEW_STAGE = "branch_review"
 DONE_STAGES = PRE_REVIEW_STAGES + POST_REVIEW_STAGES + (BRANCH_REVIEW_STAGE,)
 STOP_AFTER_CHOICES = PRE_REVIEW_STAGES
 AGENT_BY_STAGE = {
-    "brief": "brief-writer",
-    "plan": "plan-writer",
+    "plan": "planner",
     "impl": "implementer",
     "review": "reviewer",
     "quality": "quality-reviewer",
@@ -78,17 +79,24 @@ class LoopSpec:
     `debt_results` are failing results that the item may keep when the rounds run
     out: the code still works, so it is committed and the open findings are
     reported as debt. Any other failing result blocks the item.
+
+    `after_fix_results` are results that only a fix round can cause, so the
+    first round does not take them.
     """
 
     stage: str
     fix_stage: str
     results: tuple[str, ...]
     debt_results: frozenset[str] = frozenset()
+    after_fix_results: frozenset[str] = frozenset()
 
 
 REVIEW_LOOP = LoopSpec("review", "fix", ("pass", "fail"))
 # "regressed" means the proof command fails. Broken code is never committed as debt.
-QUALITY_LOOP = LoopSpec("quality", "refactor", ("pass", "fail", "regressed"), frozenset({"fail"}))
+# The correctness review ran that command on the same code, so only a refactor can regress it.
+QUALITY_LOOP = LoopSpec(
+    "quality", "refactor", ("pass", "fail", "regressed"), frozenset({"fail"}), frozenset({"regressed"})
+)
 LOOPS = (REVIEW_LOOP, QUALITY_LOOP)
 LOOP_BY_STAGE = {spec.stage: spec for spec in LOOPS}
 LOOP_BY_FIX_STAGE = {spec.fix_stage: spec for spec in LOOPS}
@@ -152,7 +160,7 @@ class ItemState:
     @classmethod
     def from_json(cls, data: dict) -> "ItemState":
         return cls(
-            completed=tuple(data.get("completed", ())),
+            completed=tuple(stage for stage in data.get("completed", ()) if stage not in REMOVED_STAGES),
             review=LoopState(tuple(data.get("reviews", ())), int(data.get("fix_rounds", 0))),
             quality=LoopState(tuple(data.get("quality_reviews", ())), int(data.get("refactor_rounds", 0))),
             commit=data.get("commit"),
@@ -275,6 +283,8 @@ def record_loop_result(state: ItemState, spec: LoopSpec, result: str) -> ItemSta
         raise StateError(f"a {spec.stage} result is one of {', '.join(spec.results)}")
     _require_stage(state, spec.stage)
     loop = state.loop(spec)
+    if result in spec.after_fix_results and not loop.rounds:
+        raise StateError(f"a {spec.stage} result of {result} needs a {spec.fix_stage} round before it")
     return state.with_loop(spec, replace(loop, results=loop.results + (result,)))
 
 
@@ -288,7 +298,7 @@ def reset_for_retry(state: ItemState) -> ItemState:
     """Restart a blocked item at the implementation stage.
 
     The code of a blocked item stays on its old branch, so the code must be built
-    again. The brief and the plan stay, because the user's answer is read by
+    again. The plan and its brief stay, because the user's answer is read by
     every stage agent through the decision policy. Both review loops must
     reset, or an item that used up its rounds could never run again.
 
@@ -296,7 +306,7 @@ def reset_for_retry(state: ItemState) -> ItemState:
     """
     if state.landed:
         return replace(state, completed=tuple(stage for stage in state.completed if stage not in ro.LATE_STAGES))
-    kept = tuple(stage for stage in state.completed if stage in ("brief", "plan"))
+    kept = tuple(stage for stage in state.completed if stage == "plan")
     return ItemState(completed=kept)
 
 
@@ -306,13 +316,13 @@ def reset_for_replan(state: ItemState) -> ItemState:
     Only an item without code can plan again: after the implementation, the
     integration test finds the same problem.
     """
-    if state.completed != ("brief", "plan"):
-        raise StateError("only an item with a brief and a plan, and no code, can plan again")
-    return replace(state, completed=("brief",))
+    if state.completed != ("plan",):
+        raise StateError("only an item with a plan, and no code, can plan again")
+    return replace(state, completed=())
 
 
 def note_replan(folder: Path) -> None:
-    """Tell the plan writer why the plan must be written again."""
+    """Tell the planner why the plan must be written again."""
     note = folder / INTEGRATION_FILE
     entry = (
         "## Replan\n\nAn item that the run branch took in changed code that this plan reads."
@@ -333,8 +343,7 @@ def record_integration_failure(state: ItemState, failure: str) -> ItemState:
     failures = state.integration_failures + (failure,)
     if len(failures) >= MAX_INTEGRATION_FAILURES:
         return replace(state, integration_failures=failures)
-    kept = tuple(stage for stage in ("brief",) if stage in state.settings.stages)
-    return ItemState(completed=kept, integration_failures=failures, options=state.options)
+    return ItemState(integration_failures=failures, options=state.options)
 
 
 def archive_blocked_note(folder: Path) -> None:

@@ -84,7 +84,7 @@ class SplitDetailsTests(unittest.TestCase):
 
 class OptionsTests(unittest.TestCase):
     def test_each_profile_names_its_stages(self):
-        self.assertEqual(ro.Options().stages[0], "brief")
+        self.assertEqual(ro.Options().stages[0], "plan")
         self.assertEqual(ro.Options((("profile", "quick"),)).stages, ("impl", "test_guide"))
         self.assertEqual(ro.Options((("profile", "review"),)).stages, ("branch_review",))
 

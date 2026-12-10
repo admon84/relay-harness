@@ -16,7 +16,7 @@ import relay_options as ro  # noqa: E402
 import relay_queue as rq  # noqa: E402
 import relay_state as hs  # noqa: E402
 
-AFTER_IMPL = hs.ItemState(completed=("brief", "plan", "impl"))
+AFTER_IMPL = hs.ItemState(completed=("plan", "impl"))
 FINISHED = hs.ItemState(
     completed=hs.DONE_STAGES, review=hs.LoopState(("pass",)), quality=hs.LoopState(("pass",))
 )
@@ -57,12 +57,12 @@ def stage_of(state, stop_after=None):
 
 
 class NextStepTests(unittest.TestCase):
-    def test_fresh_item_starts_with_the_brief(self):
-        self.assertEqual(stage_of(hs.ItemState()), "brief")
+    def test_fresh_item_starts_with_the_plan(self):
+        self.assertEqual(stage_of(hs.ItemState()), "plan")
 
     def test_stages_run_in_order(self):
         state = hs.ItemState()
-        for expected in ("brief", "plan", "impl"):
+        for expected in ("plan", "impl"):
             self.assertEqual(stage_of(state), expected)
             state = hs.mark_done(state, expected)
         self.assertEqual(stage_of(state), "review")
@@ -99,13 +99,13 @@ class NextStepTests(unittest.TestCase):
             quality(review(AFTER_IMPL, "fail"), "pass")
 
     def test_stop_after_stops_once_that_stage_is_complete(self):
-        self.assertEqual(stage_of(hs.ItemState(), "brief"), "brief")
-        self.assertEqual(stage_of(hs.ItemState(completed=("brief",)), "brief"), "stop")
-        self.assertEqual(stage_of(hs.ItemState(completed=("brief",)), "plan"), "plan")
+        self.assertEqual(stage_of(hs.ItemState(), "plan"), "plan")
+        self.assertEqual(stage_of(hs.ItemState(completed=("plan",)), "plan"), "stop")
+        self.assertEqual(stage_of(hs.ItemState(completed=("plan",)), "impl"), "impl")
         self.assertEqual(stage_of(AFTER_IMPL, "impl"), "stop")
 
     def test_resume_skips_completed_stages(self):
-        self.assertEqual(stage_of(hs.ItemState(completed=("brief", "plan"))), "impl")
+        self.assertEqual(stage_of(hs.ItemState(completed=("plan",))), "impl")
 
 
 AFTER_REVIEW = review(AFTER_IMPL, "pass")
@@ -126,8 +126,13 @@ class QualityLoopTests(unittest.TestCase):
         self.assertEqual(stage_of(state), "quality")
         self.assertEqual(stage_of(quality(state, "pass")), "test_guide")
 
-    def test_regressed_result_gets_a_refactor_round(self):
-        self.assertEqual(stage_of(quality(AFTER_REVIEW, "regressed")), "refactor")
+    def test_regressed_result_after_a_refactor_gets_another_round(self):
+        state = refactor(quality(AFTER_REVIEW, "fail"))
+        self.assertEqual(stage_of(quality(state, "regressed")), "refactor")
+
+    def test_the_first_quality_round_cannot_regress(self):
+        with self.assertRaisesRegex(hs.StateError, "needs a refactor round"):
+            quality(AFTER_REVIEW, "regressed")
 
     def test_failing_quality_after_all_rounds_continues_as_debt(self):
         state = exhaust_quality("fail")
@@ -161,7 +166,7 @@ class QualityLoopTests(unittest.TestCase):
 class TransitionGuardTests(unittest.TestCase):
     def test_done_must_match_the_next_stage(self):
         with self.assertRaises(hs.StateError):
-            hs.mark_done(hs.ItemState(), "plan")
+            hs.mark_done(hs.ItemState(), "impl")
 
     def test_done_rejects_review_and_unknown_stages(self):
         with self.assertRaises(hs.StateError):
@@ -178,7 +183,7 @@ class TransitionGuardTests(unittest.TestCase):
             fix(AFTER_IMPL)
 
     def test_state_is_not_changed_in_place(self):
-        hs.mark_done(hs.ItemState(), "brief")
+        hs.mark_done(hs.ItemState(), "plan")
         self.assertEqual(hs.ItemState().completed, ())
 
 
@@ -193,17 +198,17 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(stage_of(self.exhausted_state()), "blocked")
         self.assertEqual(stage_of(hs.reset_for_retry(self.exhausted_state())), "impl")
 
-    def test_retry_keeps_brief_and_plan_and_drops_later_work(self):
+    def test_retry_keeps_the_plan_and_drops_later_work(self):
         state = hs.ItemState(
-            ("brief", "plan", "impl", "test_guide"),
+            ("plan", "impl", "test_guide"),
             hs.LoopState(("pass",)),
             hs.LoopState(("fail",), 1),
             "abc",
         )
-        self.assertEqual(hs.reset_for_retry(state), hs.ItemState(("brief", "plan")))
+        self.assertEqual(hs.reset_for_retry(state), hs.ItemState(("plan",)))
 
-    def test_item_blocked_at_the_brief_restarts_at_the_brief(self):
-        self.assertEqual(stage_of(hs.reset_for_retry(hs.ItemState())), "brief")
+    def test_item_blocked_at_the_plan_restarts_at_the_plan(self):
+        self.assertEqual(stage_of(hs.reset_for_retry(hs.ItemState())), "plan")
 
     def test_archive_moves_blocked_note_and_appends_to_an_older_one(self):
         with tempfile.TemporaryDirectory() as name:
@@ -228,7 +233,7 @@ class RetryTests(unittest.TestCase):
 class IntegrationFailureTests(unittest.TestCase):
     def test_the_first_failure_runs_the_item_again_from_the_plan(self):
         state = hs.record_integration_failure(FINISHED, "check-failed")
-        self.assertEqual(state, hs.ItemState(("brief",), integration_failures=("check-failed",)))
+        self.assertEqual(state, hs.ItemState(integration_failures=("check-failed",)))
         self.assertEqual(stage_of(state), "plan")
 
     def test_the_second_failure_blocks_the_item(self):
@@ -385,9 +390,9 @@ class HaltAndLockTests(unittest.TestCase):
 
 class ReplanTests(unittest.TestCase):
     def test_an_item_with_a_plan_and_no_code_plans_again(self):
-        state = hs.reset_for_replan(hs.ItemState(completed=("brief", "plan")))
+        state = hs.reset_for_replan(hs.ItemState(completed=("plan",)))
         self.assertEqual(stage_of(state), "plan")
-        self.assertEqual(state.completed, ("brief",))
+        self.assertEqual(state.completed, ())
 
     def test_an_item_with_code_cannot_plan_again(self):
         with self.assertRaises(hs.StateError):
@@ -395,7 +400,7 @@ class ReplanTests(unittest.TestCase):
 
     def test_an_item_without_a_plan_cannot_plan_again(self):
         with self.assertRaises(hs.StateError):
-            hs.reset_for_replan(hs.ItemState(completed=("brief",)))
+            hs.reset_for_replan(hs.ItemState())
 
 
 class RemainingStagesTests(unittest.TestCase):
@@ -420,7 +425,7 @@ class StateFileTests(unittest.TestCase):
         self.assertEqual(hs.read_state(self.folder), hs.ItemState())
 
     def test_state_round_trips_and_creates_the_folder(self):
-        state = hs.ItemState(("brief",), hs.LoopState(("fail",), 1), hs.LoopState(("pass",)), "abc123")
+        state = hs.ItemState(("plan",), hs.LoopState(("fail",), 1), hs.LoopState(("pass",)), "abc123")
         hs.write_state(self.folder, state)
         self.assertEqual(hs.read_state(self.folder), state)
 
@@ -433,6 +438,13 @@ class StateFileTests(unittest.TestCase):
         self.assertEqual(state.quality, hs.LoopState())
         self.assertEqual(stage_of(state), "quality")
         self.assertEqual(state.integration_failures, ())
+
+    def test_a_stored_brief_stage_is_dropped(self):
+        cases = [(["brief"], (), "plan"), (["brief", "plan"], ("plan",), "impl")]
+        for stored, completed, stage in cases:
+            with self.subTest(stored=stored):
+                state = hs.ItemState.from_json({"completed": stored})
+                self.assertEqual((state.completed, stage_of(state)), (completed, stage))
 
     def test_integration_failures_round_trip(self):
         state = hs.ItemState(integration_failures=("conflict",))
@@ -526,7 +538,7 @@ class DryRunTests(unittest.TestCase):
     def test_lists_remaining_stages_with_models(self):
         text = self.render([(make_item(), hs.ItemState())])
         self.assertIn("(new) [queued] Do a thing", text)
-        self.assertIn("brief       brief-writer       sonnet/high", text)
+        self.assertIn("plan        planner            sonnet/high", text)
         self.assertIn("test_guide  test-guide-writer", text)
         self.assertIn("quality     quality-reviewer", text)
         self.assertIn("retro       retro-writer", text)
@@ -534,8 +546,8 @@ class DryRunTests(unittest.TestCase):
 
     def test_resumed_item_lists_only_remaining_stages(self):
         item = make_item("~", "x")
-        text = self.render([(item, hs.ItemState(completed=("brief", "plan")))])
-        self.assertNotIn("brief-writer", text)
+        text = self.render([(item, hs.ItemState(completed=("plan",)))])
+        self.assertNotIn("planner", text)
         self.assertIn("implementer", text)
 
     def test_empty_queue_message(self):
@@ -648,34 +660,33 @@ class StageTimelineTests(unittest.TestCase):
     def test_fresh_item_plans_every_stage(self):
         self.assertEqual(
             timeline(hs.ItemState()),
-            ["brief >", "plan ?", "impl ?", "review ?", "quality ?", "test_guide ?", "retro ?"],
+            ["plan >", "impl ?", "review ?", "quality ?", "test_guide ?", "retro ?"],
         )
 
     def test_resumed_item_keeps_its_history(self):
         self.assertEqual(
-            timeline(hs.ItemState(completed=("brief", "plan"))),
-            ["brief", "plan", "impl >", "review ?", "quality ?", "test_guide ?", "retro ?"],
+            timeline(hs.ItemState(completed=("plan",))),
+            ["plan", "impl >", "review ?", "quality ?", "test_guide ?", "retro ?"],
         )
 
     def test_retried_item_runs_the_implementation_again(self):
         retried = hs.reset_for_retry(quality(AFTER_REVIEW, "fail"))
-        self.assertEqual(timeline(retried)[:3], ["brief", "plan", "impl >"])
+        self.assertEqual(timeline(retried)[:2], ["plan", "impl >"])
 
     def test_stop_after_ends_the_timeline(self):
-        self.assertEqual(timeline(hs.ItemState(), "brief"), ["brief >"])
-        self.assertEqual(timeline(hs.ItemState(), "plan"), ["brief >", "plan ?"])
-        self.assertEqual(timeline(hs.ItemState(), "impl"), ["brief >", "plan ?", "impl ?"])
-        self.assertEqual(timeline(AFTER_IMPL, "impl"), ["brief", "plan", "impl"])
+        self.assertEqual(timeline(hs.ItemState(), "plan"), ["plan >"])
+        self.assertEqual(timeline(hs.ItemState(), "impl"), ["plan >", "impl ?"])
+        self.assertEqual(timeline(AFTER_IMPL, "impl"), ["plan", "impl"])
 
     def test_review_fail_adds_a_fix_round_and_a_review(self):
         self.assertEqual(
             timeline(review(AFTER_IMPL, "fail")),
-            ["brief", "plan", "impl", "review:fail", "fix#1 >", "review ?", "quality ?", "test_guide ?", "retro ?"],
+            ["plan", "impl", "review:fail", "fix#1 >", "review ?", "quality ?", "test_guide ?", "retro ?"],
         )
 
     def test_quality_debt_goes_on_to_the_test_guide(self):
         self.assertEqual(
-            timeline(exhaust_quality("fail"))[3:],
+            timeline(exhaust_quality("fail"))[2:],
             [
                 "review:pass", "quality:fail", "refactor#1", "quality:fail", "refactor#2", "quality:fail",
                 "test_guide >", "retro ?",
@@ -694,7 +705,7 @@ class StageTimelineTests(unittest.TestCase):
         )
 
     def test_fix_rounds_are_run_by_the_implementer(self):
-        entry = hs.stage_timeline(review(AFTER_IMPL, "fail"))[4]
+        entry = hs.stage_timeline(review(AFTER_IMPL, "fail"))[3]
         self.assertEqual((entry["stage"], entry["agent"]), ("fix", "implementer"))
 
     def test_length_grows_by_two_only_after_a_failure_that_leaves_a_round(self):
@@ -702,7 +713,8 @@ class StageTimelineTests(unittest.TestCase):
             stage = stage_of(state)
             if stage in hs.LOOP_BY_STAGE:
                 spec = hs.LOOP_BY_STAGE[stage]
-                return [(result, hs.record_loop_result(state, spec, result)) for result in spec.results]
+                results = [r for r in spec.results if state.loop(spec).rounds or r not in spec.after_fix_results]
+                return [(result, hs.record_loop_result(state, spec, result)) for result in results]
             if stage in hs.LOOP_BY_FIX_STAGE:
                 return [("round", hs.record_loop_round(state, hs.LOOP_BY_FIX_STAGE[stage]))]
             return [("done", hs.mark_done(state, stage))]
@@ -748,8 +760,8 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(item["stages"], hs.stage_timeline(AFTER_IMPL))
 
     def test_stop_after_applies_to_the_items(self):
-        item = self.status("a", stop_after="brief")["items"][0]
-        self.assertEqual([entry["stage"] for entry in item["stages"]], ["brief"])
+        item = self.status("a", stop_after="plan")["items"][0]
+        self.assertEqual([entry["stage"] for entry in item["stages"]], ["plan"])
 
     def test_item_blocked_by_a_failed_agent_skips_what_did_not_run(self):
         stages = self.status("stuck")["items"][0]["stages"]
@@ -840,14 +852,15 @@ class CommandLineTests(unittest.TestCase):
         folder = str(self.folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         (self.folder / hs.REVIEW_FILE).write_text(GOOD_REVIEW, encoding="utf-8")
-        for stage in ("brief", "plan", "impl"):
+        for stage in ("plan", "impl"):
             self.assertEqual(json.loads(self.call("next", folder)[1])["stage"], stage)
             self.assertEqual(self.call("done", folder, stage)[0], 0)
         self.assertEqual(self.call("review", folder, "fail")[0], 0)
         self.assertEqual(json.loads(self.call("next", folder)[1])["stage"], "fix")
         self.assertEqual(self.call("fix", folder)[0], 0)
         self.assertEqual(self.call("review", folder, "pass")[0], 0)
-        self.assertEqual(self.call("quality", folder, "regressed")[0], 0)
+        self.assertEqual(self.call("quality", folder, "regressed")[0], 1)
+        self.assertEqual(self.call("quality", folder, "fail")[0], 0)
         self.assertEqual(json.loads(self.call("next", folder)[1])["stage"], "refactor")
         self.assertEqual(self.call("refactor", folder)[0], 0)
         self.assertEqual(self.call("quality", folder, "pass")[0], 0)
@@ -857,7 +870,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(self.call("commit", folder, "abc123")[0], 0)
         shown = json.loads(self.call("show", folder)[1])
         self.assertEqual(shown["commit"], "abc123")
-        self.assertEqual((shown["quality_reviews"], shown["refactor_rounds"]), (["regressed", "pass"], 1))
+        self.assertEqual((shown["quality_reviews"], shown["refactor_rounds"]), (["fail", "pass"], 1))
 
     def test_integration_command_sends_the_item_back_to_the_plan(self):
         hs.write_state(self.folder, FINISHED)
@@ -866,7 +879,7 @@ class CommandLineTests(unittest.TestCase):
 
     def test_a_pass_without_evidence_is_refused_and_a_fail_is_not(self):
         folder = str(self.folder)
-        for stage in ("brief", "plan", "impl"):
+        for stage in ("plan", "impl"):
             self.call("done", folder, stage)
         code, _, err = self.call("review", folder, "pass")
         self.assertEqual(code, 1)
@@ -881,8 +894,8 @@ class CommandLineTests(unittest.TestCase):
     def test_lock_info_says_whether_a_run_holds_the_lock(self):
         self.assertEqual(json.loads(self.call("lock-info", "--queue", str(self.queue))[1]), {"held": False})
 
-    def test_replan_command_resets_the_plan_and_tells_the_plan_writer_why(self):
-        hs.write_state(self.folder, hs.ItemState(completed=("brief", "plan")))
+    def test_replan_command_resets_the_plan_and_tells_the_planner_why(self):
+        hs.write_state(self.folder, hs.ItemState(completed=("plan",)))
         self.assertEqual(self.call("replan", str(self.folder))[0], 0)
         self.assertEqual(json.loads(self.call("next", str(self.folder))[1])["stage"], "plan")
         self.assertIn("## Replan", (self.folder / hs.INTEGRATION_FILE).read_text(encoding="utf-8"))
@@ -902,14 +915,19 @@ class CommandLineTests(unittest.TestCase):
 
     def test_next_with_stop_after(self):
         folder = str(self.folder)
-        self.call("done", folder, "brief")
-        step = json.loads(self.call("next", folder, "--stop-after", "brief")[1])
+        self.call("done", folder, "plan")
+        step = json.loads(self.call("next", folder, "--stop-after", "plan")[1])
         self.assertEqual(step["stage"], "stop")
 
+    def test_stop_after_brief_is_an_error(self):
+        for command in (("next", str(self.folder)), ("status",)):
+            with self.subTest(command=command[0]), self.assertRaises(SystemExit):
+                self.call(*command, "--stop-after", "brief")
+
     def test_guard_error_exits_1_and_leaves_state_unwritten(self):
-        code, _, err = self.call("done", str(self.folder), "plan")
+        code, _, err = self.call("done", str(self.folder), "impl")
         self.assertEqual(code, 1)
-        self.assertIn("next stage is brief", err)
+        self.assertIn("next stage is plan", err)
         self.assertFalse((self.folder / hs.STATE_FILE).exists())
 
     def test_dry_run_changes_nothing(self):
@@ -1098,7 +1116,7 @@ class DryRunOptionTests(unittest.TestCase):
         text = hs.render_dry_run([(item, hs.ItemState())], {}, {})
 
         self.assertIn("error: profile is one of", text)
-        self.assertNotIn("brief-writer", text)
+        self.assertNotIn("planner", text)
 
 
 QUICK = ro.Options((("profile", "quick"),))
@@ -1128,11 +1146,10 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(stages_of(hs.ItemState(options=REVIEW_ITEM)), ["branch_review"])
         self.assertEqual(hs.remaining_stages(hs.ItemState(options=QUICK)), ["impl", "test_guide"])
 
-    def test_stop_after_brief_or_plan_stops_a_quick_item_before_its_code(self):
-        for stop_after in ("brief", "plan"):
-            with self.subTest(stop_after=stop_after):
-                step = hs.next_step(hs.ItemState(options=QUICK), stop_after)
-                self.assertEqual((step.stage, step.reason), ("stop", "stopped before impl"))
+    def test_stop_after_plan_stops_a_quick_item_before_its_code(self):
+        step = hs.next_step(hs.ItemState(options=QUICK), "plan")
+
+        self.assertEqual((step.stage, step.reason), ("stop", "stopped before impl"))
 
     def test_stop_after_impl_stops_a_quick_item_after_its_code(self):
         state = hs.ItemState(completed=("impl",), options=QUICK)
@@ -1141,7 +1158,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(hs.next_step(state, "impl").reason, "stopped after impl")
 
     def test_stop_after_does_not_stop_a_branch_review(self):
-        self.assertEqual(stage_of(hs.ItemState(options=REVIEW_ITEM), "brief"), "branch_review")
+        self.assertEqual(stage_of(hs.ItemState(options=REVIEW_ITEM), "plan"), "branch_review")
 
     def test_a_finished_item_still_stops_for_stop_after(self):
         self.assertEqual(stage_of(FINISHED, "impl"), "stop")
@@ -1193,7 +1210,7 @@ class ProfileReportTests(unittest.TestCase):
 
 GROUPED = ro.Options((("group", "ui"),))
 BUILT = hs.ItemState(
-    completed=("brief", "plan", "impl"),
+    completed=("plan", "impl"),
     review=hs.LoopState(("pass",)),
     quality=hs.LoopState(("pass",)),
     options=GROUPED,
@@ -1221,7 +1238,7 @@ class GroupStateTests(unittest.TestCase):
         self.assertEqual(stage_of(BUILT, "impl"), "stop")
 
     def test_the_timeline_shows_the_late_stages_before_the_integration(self):
-        self.assertEqual(stages_of(BUILT), ["brief", "plan", "impl", "review", "quality", "test_guide", "retro"])
+        self.assertEqual(stages_of(BUILT), ["plan", "impl", "review", "quality", "test_guide", "retro"])
 
     def test_a_retry_of_an_integrated_item_runs_only_its_late_stages(self):
         done = replace(BUILT, landed=True, completed=BUILT.completed + ("test_guide",), commit="abc")
@@ -1290,7 +1307,7 @@ class OverviewTests(unittest.TestCase):
 
     def test_a_started_item_shows_the_options_that_it_keeps(self):
         self.write("- [~] A  <!-- id: a -->", "      relay: pause=after")
-        self.state("a", completed=("brief",), options=ro.Options())
+        self.state("a", completed=(), options=ro.Options())
 
         entry = self.pending()["A"]
 
@@ -1308,7 +1325,7 @@ class OverviewTests(unittest.TestCase):
         self.write("- [~] A  <!-- id: a -->", "      relay: group=ui", "- [!] B", "      relay: group=ui")
         passed = hs.LoopState(("pass",))
         self.state(
-            "a", completed=("brief", "plan", "impl"), review=passed, quality=passed, options=self.GROUP, landed=True
+            "a", completed=("plan", "impl"), review=passed, quality=passed, options=self.GROUP, landed=True
         )
 
         entry = self.pending()["A"]

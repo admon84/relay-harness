@@ -68,7 +68,7 @@ export function parseRunArgs(args: string): RunArgs {
   return {
     isDryRun: words.includes('--dry-run'),
     max: Number.isInteger(max) && max > 0 ? max : null,
-    stopAfter: stopAfter === 'brief' || stopAfter === 'plan' || stopAfter === 'impl' ? stopAfter : null,
+    stopAfter: stopAfter === 'plan' || stopAfter === 'impl' ? stopAfter : null,
   }
 }
 

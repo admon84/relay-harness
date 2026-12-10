@@ -1,12 +1,12 @@
 ---
 name: quality-rubric
-description: The code quality and design bar for Relay. Preloaded by the plan writer, the implementer, and the quality reviewer.
+description: The code quality and design bar for Relay. Preloaded by the planner, the implementer, and the quality reviewer.
 user-invocable: false
 ---
 
 # Quality rubric
 
-This rubric is the code quality bar for every Relay item. The plan writer plans to it, the implementer writes to it, and the quality reviewer grades against it.
+This rubric is the code quality bar for every Relay item. The planner plans to it, the implementer writes to it, and the quality reviewer grades against it.
 
 ## Order of authority
 

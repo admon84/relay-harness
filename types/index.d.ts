@@ -2,7 +2,7 @@
 
 export type RelayRunPhase = 'running' | 'finished' | 'paused' | 'interrupted' | 'failed'
 
-export type RelayStopAfter = 'brief' | 'plan' | 'impl'
+export type RelayStopAfter = 'plan' | 'impl'
 
 export type RelayAgent = {
   key: string // the Agent tool call that started it, known before the engine names the agent

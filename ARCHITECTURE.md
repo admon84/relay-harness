@@ -23,9 +23,9 @@ Skills call the scripts through `bin/relay-script`, which Claude Code puts on th
 
 ```text
 queue -> scheduler -> for each item, in its own git worktree:
-    brief -> plan -> implementation -> review <-> fix
-                                    -> quality review <-> refactor
-                                    -> test guide -> retro
+    plan -> implementation -> review <-> fix
+                           -> quality review <-> refactor
+                           -> test guide -> retro
           -> integration into the run branch, one commit
           -> run report
 ```
@@ -33,6 +33,8 @@ queue -> scheduler -> for each item, in its own git worktree:
 A run first takes a lock, so that a second run cannot start. The `hook-runner` agent does the project steps from `.relay/instructions.md` before and after the items.
 
 The scheduler agent reads all items once and writes which items depend on others. Each plan also lists the files that it changes. `relay_schedule.py` uses both to decide which items run at the same time.
+
+The plan stage writes two files, the brief and the implementation plan. The brief holds the scope and the acceptance criteria.
 
 A stage that passes its time limit blocks its item. The orchestrator wakes only for a message, so `relay-script schedule watch` runs in the background and ends at the limit.
 

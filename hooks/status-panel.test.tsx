@@ -8,8 +8,7 @@ const ID = '2026-12-06-retry-backoff'
 const SURFACES = ['terminal', 'desktop'] as const
 
 const AGENTS: Record<string, string> = {
-  brief: 'brief-writer',
-  plan: 'plan-writer',
+  plan: 'planner',
   impl: 'implementer',
   review: 'reviewer',
   fix: 'implementer',
@@ -38,7 +37,7 @@ const item = (status: RelayItem['status'], words: string[], next = 'review', rea
   stages: stages(...words),
 })
 
-const RUNNING = item('in_progress', ['[brief]', '[plan]', '[impl]', '>review', 'quality', 'test_guide', 'retro'])
+const RUNNING = item('in_progress', ['[plan]', '[impl]', '>review', 'quality', 'test_guide', 'retro'])
 
 type World = {
   status: RelayStatus
@@ -214,7 +213,7 @@ describe('events', () => {
 
     await command($)
     await clock.settle()
-    world.status = { ...world.status, items: [item('blocked', ['[brief]', '-plan'])] }
+    world.status = { ...world.status, items: [item('blocked', ['[plan]', '-impl'])] }
     await clock.advance(5000)
     await spawn($)
     await report($)
@@ -238,7 +237,7 @@ describe('events', () => {
 
     await command($)
     await clock.settle()
-    world.status = { ...world.status, items: [item('blocked', ['[brief]', '-plan'])] }
+    world.status = { ...world.status, items: [item('blocked', ['[plan]', '-impl'])] }
     await clock.advance(5000)
     await clock.settle()
 
@@ -327,12 +326,12 @@ for (const surface of SURFACES) {
       await spawn($)
       await clock.settle()
       const ui = await $.ui.mount(band(surface))
-      const stageMarks = 'done, done, done, current, waiting, waiting, waiting'
+      const stageMarks = 'done, done, current, waiting, waiting, waiting'
       const drawing = await ui.find({ type: 'Svg', props: { alt: stageMarks } })
 
       if (surface === 'terminal') {
         expect(drawing).toBeUndefined()
-        await shows(ui, '\u25cf\u25cf\u25cf\u25cf\u25cb\u25cb\u25cb')
+        await shows(ui, '\u25cf\u25cf\u25cf\u25cb\u25cb\u25cb')
       } else {
         expect(drawing).toBeDefined()
       }

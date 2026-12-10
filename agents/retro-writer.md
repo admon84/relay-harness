@@ -63,7 +63,7 @@ Source: <item id>
 
 - Add at most three lessons for one item. Read `.relay/lessons.md` first. If a lesson is already there, do not add it again.
 - A lesson is specific to this repository. A general coding rule is not a lesson: the quality rubric already holds those.
-- Each prompt proposal is one line that starts with `- `, so that the run report can collect it. Name the Relay file, for example `agents/plan-writer.md` or `skills/quality-rubric/SKILL.md`.
+- Each prompt proposal is one line that starts with `- `, so that the run report can collect it. Name the Relay file, for example `agents/planner.md` or `skills/quality-rubric/SKILL.md`.
 - Never edit a Relay file. You only propose. The user decides.
 - Do not change any file except `07-retro.md` and `.relay/lessons.md`. Use Bash only to read.
 

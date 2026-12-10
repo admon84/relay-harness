@@ -24,5 +24,6 @@ These parts are not tested on a real item:
 - the parts of the item options of 0.12.0 that the real test did not reach: a retro that reads an earlier item of its group, a bad option, and a blocked item in a group
 - the 0.14.0 parts `/relay:answer` and `/relay:clean --branches`
 - the 0.14.0 time limit outside the integration check, and the alerts in an interactive session
+- the 0.15.0 planner stage, the correctness review on Sonnet, and a quality round that does not run the proof command
 - the install from GitHub
 - macOS and Linux

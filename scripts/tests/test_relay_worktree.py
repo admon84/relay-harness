@@ -130,7 +130,7 @@ class CreateTests(RepositoryTest):
         self.assertEqual((path / "app.txt").read_text(encoding="utf-8"), "one\n")
 
     def test_a_built_item_without_its_worktree_is_lost(self):
-        state = wt.rs.ItemState(completed=("brief", "plan", "impl"))
+        state = wt.rs.ItemState(completed=("plan", "impl"))
         wt.rs.write_state(self.root / wt.rs.ITEMS_DIR / ITEM, state)
         self.assertEqual(wt.create(self.root, ITEM, RUN_ID, RUN_BRANCH), {"outcome": "lost"})
         self.assertFalse(wt.worktree_path(self.root, ITEM).exists())
