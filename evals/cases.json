@@ -31,28 +31,30 @@
     "number": 5,
     "name": "review-and-fix-a-dialog",
     "text": "Review the export dialog for layout problems and fix them.",
-    "options": [{}]
+    "options": [{}],
+    "reply_lacks": "\\bsplit\\b"
   },
   {
     "number": 6,
     "name": "stop-for-logs",
     "text": "Add debug logging to the export date filter, then stop so I can collect the logs.",
     "options": [{"pause": "after"}],
-    "reply_has": "quick"
+    "reply_has": "relay: profile=quick",
+    "reply_lacks": "\\bsplit\\b"
   },
   {
     "number": 7,
     "name": "small-rename",
     "text": "Rename the button label Export to Download.",
     "options": [{}],
-    "reply_has": "quick"
+    "reply_has": "relay: profile=quick"
   },
   {
     "number": 8,
     "name": "same-batch",
     "text": "Align the export dialog buttons, in the same batch as the other export polish.",
     "options": [{}],
-    "reply_has": "export-polish"
+    "reply_has": "relay: group=export-polish"
   },
   {
     "number": 9,

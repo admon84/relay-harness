@@ -1,6 +1,6 @@
 # Smarter add and status: design
 
-Status: built in 0.13.0, not released. No model call tested the skills yet. It builds on 0.12.0 (`docs/queue-options-design.md`).
+Status: built in 0.13.0, not released. The inference cases ran with `claude -p`. No run answered a question or ran `/relay:status`. The changelog lists the results. It builds on 0.12.0 (`docs/queue-options-design.md`).
 
 ## Goal
 
@@ -75,9 +75,9 @@ Nobody can answer if the `AskUserQuestion` tool is not available, fails, or retu
 1. It adds the text as one item. It does not split.
 2. It adds only the options that the words, a flag, or a typed line give.
 3. If an option applies to one part of the text only, it does not add that option.
-4. It lists each suggestion that it did not apply, with the flag that applies it.
+4. It lists each suggestion that it did not apply, with the `relay:` line to write under the item. A flag in a second `/relay:add` adds the item twice.
 
-The skill does not name `AskUserQuestion` in `allowed-tools`. With `--permission-prompts none`, Claude Code removes the tool. The documents of Claude Code do not say what plain `claude -p` does, so one test run must show it before the skill is final.
+The skill does not name `AskUserQuestion` in `allowed-tools`. With `--permission-prompts none`, Claude Code removes the tool. The documents of Claude Code do not say what plain `claude -p` does. In one test run, it did not call the tool and added only what the words state.
 
 ## Branch targets
 

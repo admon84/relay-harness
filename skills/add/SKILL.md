@@ -40,7 +40,7 @@ Keep the `relay:` lines that the user typed too. A flag or a typed line is final
 
 ## 3. Find separate tasks
 
-If the text asks for changes that the user can test separately, prepare one part for each. Do not split one change that has several steps.
+If the text asks for changes that can be built and tested one after another, prepare one part for each. A part can need an earlier part. For example, a new setting, the screen that changes it, and its page in the manual are three tasks. Do not split a change that cannot be tested until all its steps are done.
 
 - Keep the sentences of the user for each part, and make its title from them.
 - A limit for all the work, for example "do not change the API", goes into each part.
@@ -81,6 +81,8 @@ Nobody can answer if the `AskUserQuestion` tool is not available, fails, or retu
 
 For each item, in order, give the text on standard input, so that quotes in it cannot break the command. The first line is the title. Put the option lines directly under it, then the other text as details.
 
+Do not change a word of the user, also not its capital letter. The title is the first line of the text. If that line holds several sentences, the title can be the first sentence, and the others are details. Never cut a sentence into two parts.
+
 ```
 relay-script queue add - <<'RELAY_ITEM'
 <title>
@@ -102,7 +104,7 @@ Keep the reply short. Leave out a part that has nothing to say.
 
 - The title of each item that you added. If `later` is not empty, say that the item is above those items.
 - Each option that you added, with its reason: the flag, the answer of the user, or the words that state it.
-- Each suggestion that you did not apply, with the flag that applies it.
+- Each suggestion that you did not apply. The item is in the queue already, so give the line that applies the suggestion, to write under the item in `QUEUE.md`, for example `relay: profile=quick`. Do not tell the user to run `/relay:add` with a flag, which adds the item a second time. For a split, give the titles of the parts in order.
 - If `after_pauses` is true, say that the run stops after the item in `after`, before the new item.
 - If a run is likely to block an item, say so in one line. A run blocks an item when each reading of it gives a different product, or when it needs a secret.
 - If a new item needs one of the items in `later`, say so in one line.

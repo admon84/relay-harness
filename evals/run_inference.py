@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -46,6 +47,7 @@ class Outcome:
     plugin_paths: tuple[str, ...]  # of the plugins named `relay`
     asked: bool  # it called AskUserQuestion
     denials: int
+    own_add: bool  # `queue add` of this checkout printed where an item went
 
 
 def git(root: Path, *args: str) -> None:
@@ -63,6 +65,21 @@ def make_repository(root: Path) -> None:
     git(root, "update-ref", f"refs/remotes/{REMOTE_BRANCH}", "HEAD")
 
 
+def environment() -> dict[str, str]:
+    """The environment of a test session, without other copies of `relay-script` on PATH.
+
+    A session that Claude Code started has the installed Relay on PATH. A test session
+    inherits it, and that script then answers in place of the one of this checkout.
+    """
+    own = PLUGIN_ROOT / "bin"
+    entries = os.environ.get("PATH", "").split(os.pathsep)
+    kept = [
+        entry for entry in entries
+        if not (entry and (Path(entry) / "relay-script").is_file() and Path(entry).resolve() != own)
+    ]
+    return {**os.environ, "PATH": os.pathsep.join(kept)}
+
+
 def read_outcome(output: str) -> Outcome:
     """Read the `stream-json` output of one `claude -p` call."""
     messages = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
@@ -71,7 +88,7 @@ def read_outcome(output: str) -> Outcome:
     blocks = [
         block
         for m in messages
-        if m.get("type") == "assistant"
+        if m.get("type") in ("assistant", "user") and isinstance(m["message"]["content"], list)
         for block in m["message"]["content"]
     ]
     return Outcome(
@@ -80,6 +97,8 @@ def read_outcome(output: str) -> Outcome:
         plugin_paths=tuple(p["path"] for p in init.get("plugins", []) if p["name"] == "relay"),
         asked=any(b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion" for b in blocks),
         denials=len(result.get("permission_denials", [])),
+        # The skill text names the field too, so only the results of tool calls count.
+        own_add=any(b.get("type") == "tool_result" and "after_pauses" in json.dumps(b) for b in blocks),
     )
 
 
@@ -98,6 +117,8 @@ def problems(case: dict, queue_text: str, outcome: Outcome) -> list[str]:
     options = [item.parsed.options.to_json() for item in new]
     if options != case["options"]:
         found.append(f"new items have options {options}, expected {case['options']}")
+    if new and not outcome.own_add:
+        found.append("an item was added, but not by the `relay-script` of this checkout")
     if len(new) == 1:
         added = " ".join((new[0].title, *new[0].parsed.text))
         if words(added) != words(case["text"]):
@@ -129,7 +150,7 @@ def call_skill(claude: list[str], root: Path, settings: Path, prompt: str, plain
     # The prompt goes on standard input, so that no shell reads its quotes.
     result = subprocess.run(
         command, cwd=root, input=prompt, capture_output=True, text=True, encoding="utf-8",
-        errors="replace", timeout=CALL_TIMEOUT_SECONDS,
+        errors="replace", timeout=CALL_TIMEOUT_SECONDS, env=environment(),
     )
     if '"type":"result"' not in result.stdout:
         raise RuntimeError(f"claude failed with code {result.returncode}: {result.stderr.strip()}")
