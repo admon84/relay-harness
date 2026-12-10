@@ -607,6 +607,53 @@ def queue_status(queue_file: Path, ids: list[str], stop_after: str | None) -> di
     }
 
 
+def _effective_state(root: Path, item: rq.Item) -> ItemState:
+    """The state that decides what a run does with a pending item.
+
+    A queued item takes its options from the queue, because a retry reads them again.
+    """
+    if item.status != "in_progress":
+        return ItemState(options=item.parsed.options)
+    return with_queue_options(read_state(root / ITEMS_DIR / (item.id or "")), item)
+
+
+def _overview_entry(item: rq.Item, state: ItemState, open_groups: set[str]) -> dict:
+    options = state.settings.to_json()
+    # The group goes first: the next stage of a waiting item reads `test_guide`, which cannot start yet.
+    waits = state.landed and state.settings.group in open_groups
+    started = item.status == "in_progress"
+    return {
+        "id": item.id,
+        "title": item.title,
+        "status": item.status,
+        "options": options,
+        "options_changed": options != item.parsed.options.to_json(),
+        "waiting_for_group": waits,
+        "next": next_step(state).stage if started and not waits else None,
+    }
+
+
+def queue_overview(queue_file: Path, now: datetime) -> dict:
+    """What `/relay:status` shows. Reads only."""
+    root = _project_root(queue_file)
+    text = rq.read_queue(queue_file)
+    items = rq.parse_items(rq.split_lines(text))
+    pending = [(item, _effective_state(root, item)) for item in rq.pending_items(items)]
+    # A group is open while one of its items is not on the run branch.
+    open_groups = {state.settings.group for _, state in pending if state.settings.group and not state.landed}
+    counts = dict.fromkeys(rq.STATUS_BY_MARK.values(), 0)
+    for item in items:
+        counts[item.status] += 1
+    return {
+        "counts": counts,
+        "problems": rq.queue_problems(text),
+        "pending": [_overview_entry(item, state, open_groups) for item, state in pending],
+        "blocked": [{"id": item.id, "title": item.title} for item in items if item.status == "blocked"],
+        "pause_requested": (root / PAUSE_FILE).exists(),
+        "lock": lock_info(rq.lock_path(root, RUN_LOCK_FILE), now),
+    }
+
+
 def read_config(root: Path) -> dict:
     """The project settings in `.relay/config.json`. A missing file means no settings."""
     path = root / CONFIG_FILE
@@ -950,6 +997,8 @@ def build_parser() -> argparse.ArgumentParser:
     status.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
     status.add_argument("--items", default="", help="comma-separated item ids of this run")
     status.add_argument("--stop-after", choices=STOP_AFTER_CHOICES)
+    overview = commands.add_parser("overview", help="print the pending items and queue errors as JSON; changes nothing")
+    overview.add_argument("--queue", type=Path, default=Path(rq.DEFAULT_QUEUE_FILE))
     return parser
 
 
@@ -984,6 +1033,8 @@ def run(args: argparse.Namespace) -> None:
         rq.write_text(args.out, render_report(args.run_id, args.branch, rows, args.paused))
     elif args.command == "status":
         rq.print_json(queue_status(args.queue, _split_ids(args.items), args.stop_after))
+    elif args.command == "overview":
+        rq.print_json(queue_overview(args.queue, datetime.now()))
     elif args.command == "pause":
         flag = _project_root(args.queue) / PAUSE_FILE
         if args.clear:

@@ -1193,5 +1193,86 @@ class GroupStateTests(unittest.TestCase):
         self.assertNotIn("is on its `relay/item-` branch", report)
 
 
+class OverviewTests(unittest.TestCase):
+    NOW = datetime(2026, 12, 9, 12, 0)
+    GROUP = ro.Options((("group", "ui"),))
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name)
+        self.queue = self.root / "QUEUE.md"
+
+    def write(self, *lines):
+        self.queue.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+
+    def state(self, item_id, **fields):
+        hs.write_state(self.root / hs.ITEMS_DIR / item_id, hs.ItemState(**fields))
+
+    def overview(self):
+        return hs.queue_overview(self.queue, self.NOW)
+
+    def pending(self):
+        return {entry["title"]: entry for entry in self.overview()["pending"]}
+
+    def test_counts_blocked_items_and_a_queue_without_problems(self):
+        self.write("- [x] Old  <!-- id: old -->", "- [!] Stuck  <!-- id: stuck -->", "- [ ] B")
+
+        overview = self.overview()
+
+        self.assertEqual(overview["counts"], {"queued": 1, "in_progress": 0, "done": 1, "blocked": 1})
+        self.assertEqual(overview["blocked"], [{"id": "stuck", "title": "Stuck"}])
+        self.assertEqual((overview["problems"], overview["pause_requested"]), ([], False))
+        self.assertEqual(overview["lock"], {"held": False})
+
+    def test_a_queued_item_shows_the_options_of_the_queue(self):
+        self.write("- [ ] B  <!-- id: b -->", "      relay: profile=quick")
+        self.state("b", options=ro.Options((("pause", "after"),)))
+
+        entry = self.pending()["B"]
+
+        self.assertEqual((entry["options"], entry["options_changed"], entry["next"]), ({"profile": "quick"}, False, None))
+
+    def test_a_started_item_shows_the_options_that_it_keeps(self):
+        self.write("- [~] A  <!-- id: a -->", "      relay: pause=after")
+        self.state("a", completed=("brief",), options=ro.Options())
+
+        entry = self.pending()["A"]
+
+        self.assertEqual((entry["options"], entry["options_changed"], entry["next"]), ({}, True, "plan"))
+
+    def test_an_item_waits_while_its_group_has_an_item_off_the_run_branch(self):
+        self.write("- [~] A  <!-- id: a -->", "      relay: group=ui", "- [ ] B", "      relay: group=ui")
+        self.state("a", completed=("impl",), options=self.GROUP, landed=True)
+
+        entry = self.pending()["A"]
+
+        self.assertEqual((entry["waiting_for_group"], entry["next"]), (True, None))
+
+    def test_a_landed_group_goes_on_to_its_late_stages(self):
+        self.write("- [~] A  <!-- id: a -->", "      relay: group=ui", "- [!] B", "      relay: group=ui")
+        passed = hs.LoopState(("pass",))
+        self.state(
+            "a", completed=("brief", "plan", "impl"), review=passed, quality=passed, options=self.GROUP, landed=True
+        )
+
+        entry = self.pending()["A"]
+
+        self.assertEqual((entry["waiting_for_group"], entry["next"]), (False, "test_guide"))
+
+    def test_it_lists_the_problems_that_stop_a_run(self):
+        self.write("- [ ] A", "      relay: profile=quik")
+
+        problems = self.overview()["problems"]
+
+        self.assertEqual(len(problems), 1)
+        self.assertIn("(A): profile is one of", problems[0])
+
+    def test_a_missing_queue_is_empty(self):
+        overview = self.overview()
+
+        self.assertEqual((overview["pending"], overview["counts"]["queued"]), ([], 0))
+
+
 if __name__ == "__main__":
     unittest.main()
