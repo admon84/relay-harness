@@ -125,7 +125,7 @@ A time limit stops a stage that waits without end, for example for a permission 
 }
 ```
 
-When a stage passes the limit, the run stops its agent and blocks the item. `blocked.md` names the stage and the minutes. The other items go on. A background command, `relay-script schedule watch`, wakes the run at the limit. While an item integrates, Relay applies the limit only to the integration. No real run tested the time limit.
+When a stage passes the limit, the run stops its agent and blocks the item. `blocked.md` names the stage and the minutes. The other items go on. A background command, `relay-script schedule watch`, wakes the run at the limit. While an item integrates, Relay applies the limit only to the integration. One real run tested it, in the integration check.
 
 The run report names the limit that was in force, the most agents that worked at the same time, the money that the session spent, and the items that stayed queued. `.relay/runs/<run id>/outcome.json` holds the time of each stage of each item, and the rounds and failures of the item. Use it to tune `max_parallel`.
 
@@ -360,7 +360,7 @@ The first row has one mark for each item of this run, then the state of the queu
 | `●` | Red | Blocked item, or failed stage |
 | `○` | Gray | Not finished: waiting, skipped, or stopped with `--stop-after` |
 
-Relay also sends a notification when an item becomes blocked, and when the run ends. It uses your notification channel and your `Notification` hooks, so Relay keeps no address and no token. If your notifications are off, you get none. In `claude -p` there is no terminal, so only your `Notification` hooks run. To get an alert on a phone, add such a hook to your own settings. No real run tested the alerts.
+Relay also sends a notification when an item becomes blocked, and when the run ends. It uses your notification channel and your `Notification` hooks, so Relay keeps no address and no token. If your notifications are off, you get none. In `claude -p` there is no terminal, so only your `Notification` hooks run. To get an alert on a phone, add such a hook to your own settings.
 
 If a run has more than 20 items, each item mark stands for more than one item. A failed review adds stages, so the stage count can grow. If an item is blocked, the `see` row gives the file with the question. After the run, the panel shows a summary. To clear it, press Dismiss or send a prompt.
 

@@ -22,6 +22,7 @@ These parts are not tested on a real item:
 - the project instructions of 0.10.0, and the status panel during their steps
 - the parts of the parallel run of 0.11.0 that the real runs did not reach: a fix round and the usage brake
 - the parts of the item options of 0.12.0 that the real test did not reach: a retro that reads an earlier item of its group, a bad option, and a blocked item in a group
-- the 0.14.0 parts: `/relay:answer`, `/relay:clean --branches`, the stage time limit, and the alerts
+- the 0.14.0 parts `/relay:answer` and `/relay:clean --branches`
+- the 0.14.0 time limit outside the integration check, and the alerts in an interactive session
 - the install from GitHub
 - macOS and Linux

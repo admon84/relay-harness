@@ -2,9 +2,16 @@
 
 Record each change to a prompt, and why. Start each entry with the plugin version and the date.
 
-## 0.14.0 - 2026-12-09 (unattended runs, not released)
+## 0.14.0 - 2026-12-09 (unattended runs)
 
-The scripts and the hooks have tests. No real run used the new or changed prompts. The design is in `docs/unattended-run-design.md`.
+The scripts and the hooks have tests. A real test in `claude -p` covered the time limit and the alerts. The design is in `docs/unattended-run-design.md`.
+
+- A real test on 2026-12-09 used a scratch repository, one quick item, and three runs of `/relay:run`. The three runs cost $1.03.
+- The first run stopped after the implementation. The orchestrator started an agent and ended its turn without a second `schedule next`, so it never saw `start_watch` and started no watch.
+- The second run forced a slow proof command in the integration check, with a limit of 1 minute. It had no watch. `claude -p` exited during the check, and the run kept its lock. The Bash tool moved the proof command of the agent to the background after 120 seconds, and the exit stopped it.
+- `schedule busy --agent` and `schedule agent` now print `start_watch` too, and the run skill acts on it there.
+- The third run, with that change, passed. The watch woke the run, the run stopped the agent and blocked the item, and the run branch stayed clean. The `Notification` hook got the alert for the block and the alert for the end of the run.
+- Not tested with a real model: `/relay:answer`, `/relay:clean --branches`, a notification in an interactive session, and a timeout of another stage.
 
 - The new skill `/relay:answer` answers a blocked item and puts it back in the queue, with the new command `relay-script state answer`. Before, the user edited the marker in `QUEUE.md` by hand, and a wrong edit can break the item id.
 - The decision policy names the `## Answer` section of `blocked.md`, so that stage agents read the answer there too.
