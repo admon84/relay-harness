@@ -3,7 +3,7 @@ name: implementer
 description: Implements one Relay item from its implementation plan, or from its request for a quick item. Used only by the relay run skill.
 model: sonnet
 effort: high
-maxTurns: 200
+maxTurns: 400
 skills:
   - decision-policy
   - work-folder

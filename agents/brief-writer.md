@@ -3,7 +3,7 @@ name: brief-writer
 description: Writes the plan brief for one Relay item. Used only by the relay run skill.
 model: opus
 effort: high
-maxTurns: 60
+maxTurns: 200
 tools: Read, Grep, Glob, Write, Bash
 skills:
   - decision-policy

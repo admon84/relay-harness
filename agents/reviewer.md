@@ -3,7 +3,7 @@ name: reviewer
 description: Reviews one Relay item against its brief and plan, with fresh eyes and a skeptical stance. Used only by the relay run skill.
 model: opus
 effort: high
-maxTurns: 80
+maxTurns: 200
 tools: Read, Grep, Glob, Write, Bash
 skills:
   - work-folder

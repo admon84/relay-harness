@@ -3,7 +3,7 @@ name: quality-reviewer
 description: Reviews the code quality and design of one Relay item after its correctness review passed. Used only by the relay run skill.
 model: opus
 effort: high
-maxTurns: 80
+maxTurns: 200
 tools: Read, Grep, Glob, Write, Bash
 skills:
   - quality-rubric

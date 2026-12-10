@@ -3,7 +3,7 @@ name: plan-writer
 description: Writes the implementation plan for one Relay item from its brief. Used only by the relay run skill.
 model: opus
 effort: high
-maxTurns: 60
+maxTurns: 200
 tools: Read, Grep, Glob, Write, Bash
 skills:
   - decision-policy

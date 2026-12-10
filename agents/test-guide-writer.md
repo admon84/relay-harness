@@ -3,7 +3,7 @@ name: test-guide-writer
 description: Writes the manual test guide for one reviewed Relay item. Used only by the relay run skill.
 model: sonnet
 effort: medium
-maxTurns: 40
+maxTurns: 100
 tools: Read, Grep, Glob, Write, Bash
 skills:
   - decision-policy

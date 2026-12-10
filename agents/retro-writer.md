@@ -3,7 +3,7 @@ name: retro-writer
 description: Writes the retrospective for one finished Relay item, adds repository lessons, and proposes Relay prompt changes. Used only by the relay run skill.
 model: sonnet
 effort: medium
-maxTurns: 40
+maxTurns: 100
 tools: Read, Grep, Glob, Write, Bash
 skills:
   - decision-policy

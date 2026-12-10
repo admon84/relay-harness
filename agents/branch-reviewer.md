@@ -3,7 +3,7 @@ name: branch-reviewer
 description: Reviews the branch of another person for one Relay review item and writes findings. Used only by the relay run skill.
 model: opus
 effort: high
-maxTurns: 80
+maxTurns: 200
 tools: Read, Grep, Glob, Write, Bash
 skills:
   - work-folder

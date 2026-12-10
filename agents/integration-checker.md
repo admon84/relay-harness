@@ -3,7 +3,7 @@ name: integration-checker
 description: Tests one finished Relay item together with the newest code of the run branch, before the item joins it. Used only by the relay run skill.
 model: sonnet
 effort: medium
-maxTurns: 40
+maxTurns: 100
 tools: Read, Grep, Glob, Write, Bash
 skills:
   - work-folder

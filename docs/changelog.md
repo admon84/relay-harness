@@ -25,6 +25,7 @@ The scripts have tests, `claude -p` ran the inference cases of the add skill, an
 - `queue add` prints where the item went.
 - `/relay:status` shows the options of each pending item, the items that wait for their group, and the errors that stop a run. It reads them with the new command `relay-script state overview`. Before, it ignored the options and errors that `queue list` held.
 - `evals/run_inference.py` runs 12 descriptions through the skill and reads the queue that each leaves.
+- Raised `maxTurns`, the step limit of an agent, so that an agent can finish its work on a large project. A run on 2026-12-07 reported the brief writer at its limit of 60. The brief and plan writers went from 60 to 200. The three reviewers went from 80 to 200, and the implementer from 200 to 400. The test guide writer, the retro writer, and the integration checker went from 40 to 100. A stuck agent can now run longer and cost more.
 - Raised the plugin version to 0.13.0.
 
 ## 0.12.0 - 2026-12-09 (item options, not released)
