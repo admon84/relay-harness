@@ -13,6 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import relay_queue as rq  # noqa: E402
+from test_relay_worktree import RepositoryTest  # noqa: E402
 
 TODAY = date(2026, 12, 6)
 NL = chr(10)
@@ -39,6 +40,14 @@ SAMPLE = (
 
 def items_of(text):
     return rq.parse_items(rq.split_lines(text))
+
+
+def every_branch_exists(name):
+    return None
+
+
+def add(text, body):
+    return rq.add_item(text, body, every_branch_exists)[0]
 
 
 class ParseTests(unittest.TestCase):
@@ -201,7 +210,7 @@ class FinishTests(unittest.TestCase):
 
 class AddTests(unittest.TestCase):
     def test_add_goes_after_the_last_item_above_done(self):
-        new_text = rq.add_item(SAMPLE, "New thing\nwith a detail")
+        new_text = add(SAMPLE, "New thing\nwith a detail")
         lines = rq.split_lines(new_text)
         index = lines.index("- [ ] New thing\n")
         self.assertEqual(lines[index - 1], "- [!] Connect billing  <!-- id: 2026-12-05-stripe; see blocked.md -->\n")
@@ -210,24 +219,24 @@ class AddTests(unittest.TestCase):
         self.assertEqual(lines[index + 3], "## Done\n")
 
     def test_add_to_a_file_without_a_trailing_newline(self):
-        self.assertEqual(rq.add_item("- [ ] One", "Two"), "- [ ] One\n- [ ] Two\n")
+        self.assertEqual(add("- [ ] One", "Two"), "- [ ] One\n- [ ] Two\n")
 
     def test_add_to_empty_text_creates_the_header(self):
-        self.assertEqual(rq.add_item("", "Two"), "# Queue\n\n- [ ] Two\n")
+        self.assertEqual(add("", "Two"), "# Queue\n\n- [ ] Two\n")
 
     def test_add_before_a_done_heading_when_no_items_are_above_it(self):
         text = "# Queue\n\n## Done\n\n- [x] Old  <!-- id: a -->\n"
         self.assertEqual(
-            rq.add_item(text, "New"),
+            add(text, "New"),
             "# Queue\n\n- [ ] New\n\n## Done\n\n- [x] Old  <!-- id: a -->\n",
         )
 
     def test_add_follows_crlf_endings(self):
-        self.assertEqual(rq.add_item("- [ ] One\r\n", "Two"), "- [ ] One\r\n- [ ] Two\r\n")
+        self.assertEqual(add("- [ ] One\r\n", "Two"), "- [ ] One\r\n- [ ] Two\r\n")
 
     def test_add_rejects_empty_text(self):
         with self.assertRaises(rq.QueueError):
-            rq.add_item(SAMPLE, "  \n ")
+            add(SAMPLE, "  \n ")
 
 
 class CleanTests(unittest.TestCase):
@@ -461,7 +470,7 @@ class FileLockTests(unittest.TestCase):
         queue = self.root / "QUEUE.md"
         script = Path(rq.__file__)
         processes = [
-            subprocess.Popen([sys.executable, "-B", str(script), "--file", str(queue), "add", f"item {number}"])
+            subprocess.Popen([sys.executable, "-B", str(script), "--file", str(queue), "add", f"item {number}"], stdout=subprocess.DEVNULL)
             for number in range(8)
         ]
         self.assertEqual([process.wait(timeout=60) for process in processes], [0] * 8)
@@ -504,17 +513,17 @@ class OptionTests(unittest.TestCase):
         self.assertEqual(rq.queue_problems("Relay: items run from top to bottom.\n- [ ] A\n"), [])
 
     def test_add_keeps_option_lines_as_details(self):
-        text = rq.add_item("", "Add logging\nrelay: profile=quick\nLog the row count.")
+        text = add("", "Add logging\nrelay: profile=quick\nLog the row count.")
 
         self.assertEqual(items_of(text)[0].parsed.options.profile, "quick")
 
     def test_add_rejects_a_bad_option(self):
         with self.assertRaisesRegex(rq.QueueError, "queue did not change"):
-            rq.add_item("", "Add logging\nrelay: profile=quik")
+            add("", "Add logging\nrelay: profile=quik")
 
     def test_add_rejects_an_option_line_as_the_title(self):
         with self.assertRaisesRegex(rq.QueueError, "title"):
-            rq.add_item("", "relay: profile=quick\nAdd logging")
+            add("", "relay: profile=quick\nAdd logging")
 
 
 class OptionCommandTests(unittest.TestCase):
@@ -574,16 +583,109 @@ class GroupLayoutTests(unittest.TestCase):
                 text = grouped(("~", "A", "ui"), (mark, "B", None), (" ", "C", "ui"))
                 self.assertEqual(rq.queue_problems(text), [])
 
-    def test_add_refuses_an_item_that_would_split_its_group(self):
-        text = grouped((" ", "A", "ui"), (" ", "B", None))
-
-        with self.assertRaisesRegex(rq.QueueError, "beside its group"):
-            rq.add_item(text, "C\nrelay: group=ui")
-
     def test_add_joins_a_group_at_the_end_of_the_queue(self):
-        text = rq.add_item(grouped((" ", "A", None), (" ", "B", "ui")), "C\nrelay: group=ui")
+        text = add(grouped((" ", "A", None), (" ", "B", "ui")), "C\nrelay: group=ui")
 
         self.assertEqual(rq.queue_problems(text), [])
+
+
+def titles(text):
+    return [item.title for item in items_of(text)]
+
+
+class PlacementTests(unittest.TestCase):
+    def add_grouped(self, *queue, group="ui"):
+        return rq.add_item(grouped(*queue), f"New\nrelay: group={group}", every_branch_exists)
+
+    def test_a_group_item_goes_after_the_last_item_of_its_group(self):
+        text, added = self.add_grouped((" ", "A", "ui"), (" ", "B", "ui"), (" ", "C", None))
+
+        self.assertEqual(titles(text), ["A", "B", "New", "C"])
+        self.assertEqual(added, rq.Added(title="New", after="B", after_pauses=False, later=("C",)))
+        self.assertEqual(rq.queue_problems(text), [])
+
+    def test_a_blocked_item_holds_the_place_of_its_group(self):
+        text, added = self.add_grouped((" ", "A", None), ("!", "B", "ui"), (" ", "C", None))
+
+        self.assertEqual(titles(text), ["A", "B", "New", "C"])
+        self.assertEqual(added.after, "A")
+        self.assertEqual(rq.queue_problems(text.replace("- [!]", "- [ ]")), [])
+
+    def test_a_done_item_does_not_hold_the_place_of_its_group(self):
+        text, _ = self.add_grouped(("x", "A", "ui"), (" ", "B", None))
+
+        self.assertEqual(titles(text), ["A", "B", "New"])
+
+    def test_a_new_group_goes_to_the_end(self):
+        text, _ = self.add_grouped((" ", "A", "ui"), (" ", "B", None), group="api")
+
+        self.assertEqual(titles(text), ["A", "B", "New"])
+
+    def test_a_pause_above_the_new_item_is_reported(self):
+        queue = "- [ ] A\n      relay: pause=after\n"
+
+        _, added = rq.add_item(queue, "New", every_branch_exists)
+
+        self.assertTrue(added.after_pauses)
+
+    def test_the_first_pending_item_has_nothing_above_it(self):
+        _, added = rq.add_item("- [x] Old\n", "New", every_branch_exists)
+
+        self.assertEqual((added.after, added.after_pauses, added.later), (None, False, ()))
+
+    def test_add_refuses_to_split_another_group(self):
+        with self.assertRaisesRegex(rq.QueueError, "split another group"):
+            self.add_grouped((" ", "A", "api"), ("!", "B", "ui"), (" ", "C", "api"))
+
+
+REVIEW = "Review it\nrelay: profile=review\nrelay: target=theirs"
+
+
+class TargetTests(unittest.TestCase):
+    def test_a_review_of_a_missing_branch_is_refused(self):
+        with self.assertRaisesRegex(rq.QueueError, "did not change: no theirs"):
+            rq.add_item("", REVIEW, lambda name: f"no {name}")
+
+    def test_only_a_review_item_asks_for_a_branch(self):
+        asked = []
+
+        rq.add_item("", "Add logging", asked.append)
+
+        self.assertEqual(asked, [])
+
+
+class TargetCommandTests(RepositoryTest):
+    def call(self, root, *args):
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = rq.main(["--file", str(root / "QUEUE.md"), *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_add_takes_a_review_of_a_branch_that_exists(self):
+        self.git("branch", "theirs", "main")
+
+        code, out, _ = self.call(self.root, "add", REVIEW)
+
+        self.assertEqual((code, json.loads(out)["title"]), (0, "Review it"))
+        self.assertIn("relay: target=theirs", (self.root / "QUEUE.md").read_text(encoding="utf-8"))
+
+    def test_add_refuses_a_review_of_a_branch_that_does_not_exist(self):
+        before = (self.root / "QUEUE.md").read_bytes()
+
+        code, out, err = self.call(self.root, "add", REVIEW)
+
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("the branch theirs does not exist", err)
+        self.assertEqual((self.root / "QUEUE.md").read_bytes(), before)
+
+    def test_add_reports_a_folder_without_git(self):
+        folder = self.root.parent / "plain"
+        folder.mkdir()
+
+        code, _, err = self.call(folder, "add", REVIEW)
+
+        self.assertEqual(code, 1)
+        self.assertIn("cannot list the remote branches", err)
 
 
 class ExampleQueueTests(unittest.TestCase):

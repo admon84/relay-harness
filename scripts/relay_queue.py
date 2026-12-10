@@ -17,10 +17,12 @@ import time
 import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date
+from functools import partial
 from pathlib import Path
 
+import relay_git as rg
 import relay_options as ro
 
 if os.name == "nt":
@@ -50,6 +52,8 @@ _ID_COMMENT = re.compile(
 )
 _DONE_HEADING = re.compile(r"#{1,6}\s+Done\s*$", re.IGNORECASE)
 _LINE_WITH_ENDING = re.compile(r"[^\n]*\n|[^\n]+")
+
+TargetProblem = Callable[[str], str | None]  # why a review cannot read this branch, or None
 
 
 class QueueError(Exception):
@@ -289,8 +293,16 @@ def _detect_eol(text: str) -> str:
     return "\r\n" if "\r\n" in text else "\n"
 
 
-def _insertion_index(lines: list[str], items: list[Item]) -> int:
-    """Put a new item after the last item that is above the Done section."""
+def _group_end(items: list[Item], group: str) -> int | None:
+    """Where a group ends. A blocked item counts, so that its retry does not split the group."""
+    ends = [item.end for item in items if item.mark != "x" and item.parsed.options.group == group]
+    return ends[-1] if ends else None
+
+
+def _insertion_index(lines: list[str], items: list[Item], group: str | None) -> int:
+    """After the group of the new item, or else after the last item that is above the Done section."""
+    if group and (group_end := _group_end(items, group)) is not None:
+        return group_end
     done_index = next(
         (i for i, line in enumerate(lines) if _DONE_HEADING.match(_strip_eol(line)[0])),
         len(lines),
@@ -299,21 +311,52 @@ def _insertion_index(lines: list[str], items: list[Item]) -> int:
     return above_done[-1].end if above_done else done_index
 
 
-def add_item(text: str, body: str) -> str:
+@dataclass(frozen=True)
+class Added:
+    """Where a new item went, for the reply to the user."""
+
+    title: str
+    after: str | None  # the pending item above the new one
+    after_pauses: bool  # that item has pause=after, so a run stops before the new one
+    later: tuple[str, ...]  # the pending items below the new one
+
+
+def _describe_added(items: list[Item], first: int) -> Added:
+    new = next(item for item in items if item.first == first)
+    pending = [item for item in items if item.mark in PENDING_MARKS]
+    position = pending.index(new)
+    above = pending[position - 1] if position else None
+    return Added(
+        title=new.title,
+        after=above.title if above else None,
+        after_pauses=above is not None and above.parsed.options.pauses,
+        later=tuple(item.title for item in pending[position + 1 :]),
+    )
+
+
+def add_item(text: str, body: str, target_problem: TargetProblem) -> tuple[str, Added]:
+    """The queue text with one more item, and where the item went.
+
+    `target_problem` tests the branch of a review item, so that no caller can add
+    one that has nothing to read.
+    """
     parts = [part.strip() for part in body.strip().splitlines()]
     if not parts:
         raise QueueError("the item text is empty")
     title, *detail_lines = parts
     if ro.is_option_line(title):
         raise QueueError("the first line is the title of the item, and it cannot be an option line")
-    problems = ro.split_details(detail_lines).problems
-    if problems:
-        raise QueueError(f"the item has a bad option, so the queue did not change: {'; '.join(problems)}")
+    details = ro.split_details(detail_lines)
+    if details.problems:
+        raise QueueError(f"the item has a bad option, so the queue did not change: {'; '.join(details.problems)}")
+    target = details.options.target
+    if target and (problem := target_problem(target)):
+        raise QueueError(f"the queue did not change: {problem}")
     if not text.strip():
         text = NEW_FILE_HEADER
     eol = _detect_eol(text)
     lines = split_lines(text)
-    index = _insertion_index(lines, parse_items(lines))
+    index = _insertion_index(lines, parse_items(lines), details.options.group)
 
     new_lines = [f"- [ ] {title}{eol}"]
     new_lines += [f"{DETAIL_INDENT}{detail}{eol}" for detail in detail_lines if detail]
@@ -322,12 +365,14 @@ def add_item(text: str, body: str) -> str:
     if index > 0 and not _strip_eol(lines[index - 1])[1]:
         lines[index - 1] += eol  # the file did not end with a newline
     new_text = "".join(lines[:index] + new_lines + lines[index:])
-    if len(_split_groups(parse_items(split_lines(new_text)))) > len(_split_groups(parse_items(split_lines(text)))):
+    new_items = parse_items(split_lines(new_text))
+    # Only a group that is inside another one, around a blocked item, can still be split.
+    if len(_split_groups(new_items)) > len(_split_groups(parse_items(split_lines(text)))):
         raise QueueError(
-            "the items of a group must be next to each other in the queue, so the queue did not change."
-            " Edit QUEUE.md to put the new item beside its group"
+            "the new item would split another group, so the queue did not change."
+            " Edit QUEUE.md to put the items of each group next to each other"
         )
-    return new_text
+    return new_text, _describe_added(new_items, index)
 
 
 def clean_done(text: str) -> tuple[str, list[str]]:
@@ -462,7 +507,7 @@ def build_parser() -> argparse.ArgumentParser:
     finish = commands.add_parser("finish", help="mark an in-progress item done or blocked")
     finish.add_argument("id")
     finish.add_argument("--status", choices=sorted(MARK_BY_FINISH_STATUS), required=True)
-    add = commands.add_parser("add", help="append a queued item")
+    add = commands.add_parser("add", help="add a queued item, and print where it went")
     add.add_argument(
         "text",
         help="first line is the title, other lines are details; use - to read standard input",
@@ -505,7 +550,10 @@ def _change(args: argparse.Namespace) -> None:
     elif args.command == "finish":
         write_text(args.file, finish_item(text, args.id, args.status))
     elif args.command == "add":
-        write_text(args.file, add_item(text, args.text))
+        root = args.file.resolve().parent
+        new_text, added = add_item(text, args.text, partial(rg.branch_problem, root))
+        write_text(args.file, new_text)
+        print_json(asdict(added))
     elif args.command == "clean":
         _clean(args, text)
 
@@ -548,7 +596,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         run(args)
-    except QueueError as error:
+    except (QueueError, rg.GitError) as error:
         print(f"queue.py: {error}", file=sys.stderr)
         return 1
     return 0
