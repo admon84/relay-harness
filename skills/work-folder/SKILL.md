@@ -22,6 +22,13 @@ You start in the main checkout, not in the work folder.
 - To see the changes of your item, run `git status --short` and `git diff <base commit>` in the work folder. New files do not show in the diff, so read them in full.
 - Never compare with a main or development branch, because the run branch holds the commits of earlier items.
 
+## Reads
+
+Each message that you send counts as one turn, and your turns are limited.
+
+- If you know several reads that do not depend on each other, send them in one message as parallel tool calls.
+- Read each range of a file once. Keep what you need from it in your notes or your output files, and do not read it again to remember it.
+
 ## Other items
 
 Relay can run other items at the same time. If your prompt has `Other item folder` lines, each names the folder of one of them.

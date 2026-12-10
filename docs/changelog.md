@@ -26,6 +26,11 @@ The scripts have tests, `claude -p` ran the inference cases of the add skill, an
 - `/relay:status` shows the options of each pending item, the items that wait for their group, and the errors that stop a run. It reads them with the new command `relay-script state overview`. Before, it ignored the options and errors that `queue list` held.
 - `evals/run_inference.py` runs 12 descriptions through the skill and reads the queue that each leaves.
 - Raised `maxTurns`, the step limit of an agent, so that an agent can finish its work on a large project. A run on 2026-12-07 reported the brief writer at its limit of 60. The brief and plan writers went from 60 to 200. The three reviewers went from 80 to 200, and the implementer from 200 to 400. The test guide writer, the retro writer, and the integration checker went from 40 to 100. A stuck agent can now run longer and cost more.
+- The brief and plan writers now leave their research for the next stage and the next try. A run in a large repository on 2026-12-09 blocked 7 of 12 items, because brief and plan writers stopped at 60 turns. The transcripts showed that each plan writer read again 60 to 80 percent of the files that its brief writer read. A retry read again most of what the failed try read. Two brief writers that stopped wrote no brief, and most turns held one read.
+- The brief has a new Code map section: the file ranges, symbols, and tested facts of the change, at a named base commit. The plan writer trusts it, and reads again only the ranges that its steps change, or the files that changed after that commit.
+- Both writers keep `notes.md` in the item folder, with one fact per line. They add to it at least once every 10 tool calls. A retry reads it first and does not read a covered range again. Both writers write a first draft by the 40th tool call.
+- The work folder skill tells every item agent to send independent reads in one message, and to read each range once.
+- No real run used these prompts yet.
 - Raised the plugin version to 0.13.0.
 
 ## 0.12.0 - 2026-12-09 (item options, not released)

@@ -7,7 +7,7 @@ Each project has its own queue. Relay reads `QUEUE.md` in the folder where you s
 Relay keeps all of its other files in that same project:
 
 - `QUEUE.md` holds your items.
-- `.relay/items/<id>/` holds the files for each item: brief, plan, log, review, decisions, and test guide.
+- `.relay/items/<id>/` holds the files for each item: brief, research notes, plan, log, review, decisions, and test guide.
 - `.relay/runs/<run id>/RUN-REPORT.md` holds the report of each run.
 - `.relay/config.json` holds optional settings for the project: `proof_command`, `setup_command`, `max_parallel`, `max_cost_usd`, `item_cost_estimate_usd`, `target_branch`, and `allow_uncommitted`.
 - `.relay/instructions.md` holds optional steps that you add to a run. See Project instructions.

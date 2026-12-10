@@ -50,7 +50,7 @@ Agents get a short prompt with folder paths. They exchange everything else throu
 |---|---|---|
 | `QUEUE.md` | Items and their markers | The user, and `relay_queue.py` functions |
 | `.relay/items/<id>/state.json` | Completed stages and review rounds | `relay_state.py` functions |
-| `.relay/items/<id>/`, other files | Request, brief, plan, logs, reviews, test guide, retro | Agents and scripts |
+| `.relay/items/<id>/`, other files | Request, brief, research notes, plan, logs, reviews, test guide, retro | Agents and scripts |
 | `.relay/runs/<run id>/` | Schedule, run report, timings | Scheduler agent and scripts |
 | `.relay/config.json`, `.relay/instructions.md` | Project configuration and steps | The user |
 | `.relay/lessons.md` | Known traps of the repository | Retro agent |
