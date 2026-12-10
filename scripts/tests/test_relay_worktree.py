@@ -446,6 +446,95 @@ class CheckTests(RepositoryTest):
             wt.check(self.root, RUN_BRANCH)
 
 
+class AllowUncommittedTests(RepositoryTest):
+    def setUp(self):
+        super().setUp()
+        self.write("docs/guide.txt", "guide\n")
+        self.write("README.md", "readme\n")
+        self.write(".relay/config.json", '{"allow_uncommitted": ["*.md", "docs/"]}')
+        self.commit("Add the documents")
+
+    def read(self, name):
+        return (self.root / name).read_text(encoding="utf-8")
+
+    def test_accepts_changed_and_new_files_that_match_a_pattern(self):
+        for name in ("README.md", "docs/guide.txt", "docs/new/image.png", "notes/deep/plan.md"):
+            self.write(name, "mine\n")
+        self.assertEqual(wt.check(self.root), {"outcome": "clean"})
+        self.assertEqual(wt.check(self.root, RUN_BRANCH), {"outcome": "clean"})
+
+    def test_names_only_the_files_that_no_pattern_matches(self):
+        self.write("README.md", "mine\n")
+        self.write("new/stray.txt", "x\n")
+        with self.assertRaisesRegex(wt.WorktreeError, "new/stray.txt") as raised:
+            wt.check(self.root)
+        self.assertNotIn("README.md", str(raised.exception))
+
+    def test_a_staged_file_stops_the_run_also_if_a_pattern_matches(self):
+        self.write("README.md", "mine\n")
+        self.git("add", "README.md")
+        with self.assertRaisesRegex(wt.WorktreeError, "staged"):
+            wt.check(self.root)
+
+    def test_without_a_pattern_a_document_stops_the_run(self):
+        self.write(".relay/config.json", "{}")
+        self.write("README.md", "mine\n")
+        with self.assertRaisesRegex(wt.WorktreeError, "README.md"):
+            wt.check(self.root)
+
+    def test_a_value_that_is_not_a_list_of_patterns_is_refused(self):
+        for value in ('"*.md"', "[5]", '[""]'):
+            self.write(".relay/config.json", '{"allow_uncommitted": %s}' % value)
+            with self.assertRaisesRegex(wt.WorktreeError, "must be a list of patterns"):
+                wt.check(self.root)
+
+    def test_an_item_arrives_beside_an_uncommitted_file(self):
+        self.write("README.md", "mine\n")
+        self.write("new.txt", "work\n", self.start_item())
+
+        self.land()
+
+        self.assertEqual(self.read("README.md"), "mine\n")
+        self.assertNotIn("README.md", self.changed_in_head())
+
+    def test_an_item_that_changes_an_uncommitted_file_does_not_land(self):
+        path = self.start_item()
+        self.write("README.md", "item\n", path)
+        self.write("docs/new.txt", "item\n", path)
+        wt.prepare(self.root, ITEM, RUN_BRANCH)
+        for name in ("README.md", "docs/new.txt"):
+            with self.subTest(name=name):
+                self.write(name, "mine\n")
+
+                with self.assertRaisesRegex(wt.WorktreeError, f"have not committed(.|\\n)*{name}"):
+                    wt.land(self.root, ITEM, RUN_BRANCH)
+
+                self.assertEqual(self.read(name), "mine\n")
+                self.assertIn(f"- [~] A  <!-- id: {ITEM} -->", self.read("QUEUE.md"))
+
+    def test_a_refused_commit_keeps_an_uncommitted_file(self):
+        self.write("new.txt", "work\n", self.start_item())
+        self.write("README.md", "mine\n")
+        wt.prepare(self.root, ITEM, RUN_BRANCH)
+        hook = self.root / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+
+        with self.assertRaises(wt.WorktreeError):
+            wt.land(self.root, ITEM, RUN_BRANCH)
+
+        self.assertEqual(self.read("README.md"), "mine\n")
+
+    def test_the_switch_to_a_target_branch_takes_an_uncommitted_file_along(self):
+        self.git("branch", "admon/dev")
+        self.write("README.md", "mine\n")
+
+        wt.start_branch(self.root, "admon/dev", TODAY)
+
+        self.assertEqual(self.git("branch", "--show-current"), "admon/dev")
+        self.assertEqual(self.read("README.md"), "mine\n")
+
+
 class CommandLineTests(RepositoryTest):
     def test_branch_prints_the_branch_and_the_run_id(self):
         out = StringIO()
@@ -458,6 +547,9 @@ class CommandLineTests(RepositoryTest):
         with redirect_stdout(stdout), redirect_stderr(stderr):
             code = wt.main(["--root", str(self.root), *args])
         return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_check_needs_no_run_branch(self):
+        self.assertEqual(self.run_main("check")[0], 0)
 
     def test_reports_an_error_with_exit_code_1(self):
         code, _, stderr = self.run_main("remove", ITEM)

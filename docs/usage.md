@@ -9,7 +9,7 @@ Relay keeps all of its other files in that same project:
 - `QUEUE.md` holds your items.
 - `.relay/items/<id>/` holds the files for each item: brief, plan, log, review, decisions, and test guide.
 - `.relay/runs/<run id>/RUN-REPORT.md` holds the report of each run.
-- `.relay/config.json` holds optional settings for the project: `proof_command`, `setup_command`, `max_parallel`, `max_cost_usd`, `item_cost_estimate_usd`, and `target_branch`.
+- `.relay/config.json` holds optional settings for the project: `proof_command`, `setup_command`, `max_parallel`, `max_cost_usd`, `item_cost_estimate_usd`, `target_branch`, and `allow_uncommitted`.
 - `.relay/instructions.md` holds optional steps that you add to a run. See Project instructions.
 - `.relay/lessons.md` holds the traps of the project that Relay learned. Each item can add up to three. You can edit or delete entries.
 - `.claude/worktrees/` holds the worktree of each item that is not complete. Git ignores it.
@@ -22,7 +22,7 @@ Two projects never share a queue or a `.relay` folder. You install the Relay plu
 ## Set up a project
 
 1. Open a terminal in the project root and start Claude Code.
-2. Make sure that the project is a git repository, and that you have no uncommitted changes. Relay stops if it finds changes outside `QUEUE.md` and `.relay/`.
+2. Make sure that the project is a git repository, and that you have no uncommitted changes. Relay stops if it finds changes outside `QUEUE.md` and `.relay/`. To keep some files uncommitted, see [Uncommitted files](#uncommitted-files).
 3. Add items to the queue. Use `/relay:add <description>`, or copy `examples/QUEUE.md` from the Relay repository to `QUEUE.md` and edit it.
 4. If the project has tests, you can skip the next step. Relay finds the test command by itself.
 5. If you want a fixed test command, create `.relay/config.json` with this content:
@@ -34,6 +34,33 @@ Two projects never share a queue or a `.relay` folder. You install the Relay plu
 ```
 
 The proof command is the command that shows that an item works. Use the command that fits your project, for example `pytest` or `dotnet test`.
+
+## Uncommitted files
+
+By default, Relay does not run with uncommitted changes. To keep some files uncommitted during a run, list them in `.relay/config.json`:
+
+```json
+{
+  "allow_uncommitted": ["*.md", "docs/"]
+}
+```
+
+Each entry is a git pathspec, which is a path pattern, from the project root:
+
+- `*.md` matches each Markdown file in each folder.
+- `docs/` matches each file in the `docs` folder.
+- `notes/todo.txt` matches one file.
+
+Use `/` in a path, also on Windows. A `*` also matches `/`, so `docs/*.md` includes the files in subfolders.
+
+The list has these limits:
+
+- A staged file stops the run, because the item commit takes each staged file. A pattern does not change this.
+- The agents work from committed code. They do not see your uncommitted text, `CLAUDE.md` included.
+- If an item changes a file that you did not commit, the run stops before that item reaches the run branch. Commit, stash, or discard your change, then run `/relay:run` again.
+- Relay cannot tell your change from a change by an agent. If a shell command of an agent writes a matching file in your main folder, Relay does not report it.
+
+In some projects, Markdown files are the code. Name only files that no item and no test needs.
 
 ## Worktrees
 
@@ -115,7 +142,8 @@ The run stops before the first item in these cases:
 - The target is `main` or `master`.
 - The target branch does not exist. A typing error must not create a branch.
 - Another worktree has the target branch checked out.
-- The main checkout is on another branch and has uncommitted changes.
+- The main checkout is on another branch, with uncommitted changes that `allow_uncommitted` does not name.
+- The switch to the target branch would overwrite an uncommitted file.
 
 Relay never pushes the target branch. Each branch has its own copy of `QUEUE.md`, so keep the items for a branch in the queue on that branch.
 
@@ -148,7 +176,7 @@ Each `##` heading names a hook point, which is a fixed moment in a run. The file
 | `Before run` | After the clean tree test, before Relay creates the run branch | The run stops. No item starts. |
 | `After run` | After the run report is committed | The final message gives the reason. The item commits stay. |
 
-`Before run` must leave no uncommitted changes outside `QUEUE.md` and `.relay/`. It also runs if the queue is empty.
+`Before run` must leave no uncommitted changes outside `QUEUE.md`, `.relay/`, and the [uncommitted files](#uncommitted-files) that you allow. It also runs if the queue is empty.
 
 `After run` does not run if the run handled no item, or if you gave `--stop-after`. A paused run and a run with blocked items run it. The step can read the outcome of each item, so your text can set a condition.
 

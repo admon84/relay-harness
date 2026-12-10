@@ -25,6 +25,11 @@ The scripts have tests, and a walk through the action loop with fake agents ran 
 - `/relay:add` takes `--quick`, `--pause`, `--group <name>`, and `--review <branch>`.
 - The scheduler prompt says how to read the options of an item.
 - Each run gets its own run id. Before, a second run on a run branch took the id of the first and overwrote its `RUN-REPORT.md`, `outcome.json`, and `schedule.json`. The real test showed this, and the fault is older than 0.12.0. A later run now adds a number to the id. Unit tests and the walk with fake agents cover it, and no real run did.
+- `allow_uncommitted` in `.relay/config.json` names the files that can stay uncommitted during a run. The default is empty. Markdown is the code in some projects, so Relay allows no file by default.
+- The run skill runs `worktree check` for its first clean tree test, in place of its own `git status` command. A staged file now stops the run at its start. Before, it stopped the run at the first integration.
+- If an item changes an uncommitted file, `land` stops the run. Without this guard, the undo of a refused merge erases the uncommitted work.
+- The hook runner prompt tells the agent to leave the allowed files as they are.
+- Unit tests cover the list and the guard, and no real run did.
 - Raised the plugin version to 0.12.0.
 
 ## 0.11.0 - 2026-12-09 (parallel runs, not released)

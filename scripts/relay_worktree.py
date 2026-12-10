@@ -39,6 +39,8 @@ RECORD_PATHS = (rq.DEFAULT_QUEUE_FILE, ".relay")
 OUTSIDE_RECORDS = (".", *(f":(exclude){path}" for path in RECORD_PATHS))
 SHORT_ID_LENGTH = 8
 ERROR_OUTPUT_LINES = 20
+ALLOW_KEY = "allow_uncommitted"
+LISTED_CHANGES = 20
 
 _ITEM_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
@@ -89,6 +91,63 @@ def _commit_id(cwd: Path, revision: str) -> str:
 
 def _has_staged_changes(cwd: Path) -> bool:
     return _git(cwd, "diff", "--cached", "--quiet", allow=(1,)).returncode == 1
+
+
+def _changes(cwd: Path, excluded: tuple[str, ...] = ()) -> list[str]:
+    """The `XY path` status entry of each uncommitted file that no `excluded` pathspec matches.
+
+    Each file has its own entry, also in a new folder and for both sides of a rename.
+    """
+    pathspecs = (".", *(f":(exclude){pattern}" for pattern in excluded))
+    return _git_paths(
+        cwd, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", *pathspecs
+    )
+
+
+def _allowed_patterns(root: Path) -> tuple[str, ...]:
+    """The git pathspecs of the files that the project lets stay uncommitted."""
+    patterns = rs.read_config(root).get(ALLOW_KEY, [])
+    if not isinstance(patterns, list) or not all(isinstance(each, str) and each.strip() for each in patterns):
+        raise WorktreeError(f"{root / rs.CONFIG_FILE}: {ALLOW_KEY} must be a list of patterns")
+    return tuple(patterns)
+
+
+def _require_accepted(changes: list[str], problem: str) -> None:
+    if not changes:
+        return
+    listed = changes[:LISTED_CHANGES]
+    if len(changes) > len(listed):
+        listed.append(f"and {len(changes) - len(listed)} more")
+    raise WorktreeError(
+        f"{problem}. Commit, stash, or discard these changes, or allow them with {ALLOW_KEY}"
+        f" in {rs.CONFIG_FILE.as_posix()}:\n" + "\n".join(listed)
+    )
+
+
+def _require_clean_files(root: Path) -> None:
+    """Fail on a change that an item commit could take, or that an agent wrote past its worktree."""
+    changes = _changes(root, (*RECORD_PATHS, *_allowed_patterns(root)))
+    _require_accepted(changes, f"the main checkout has changes outside {' and '.join(RECORD_PATHS)}")
+    if _has_staged_changes(root):
+        raise WorktreeError("the main checkout has staged changes, and the item commit would take them")
+
+
+def _require_untouched(root: Path, item_id: str, code: list[str]) -> None:
+    """Fail if the item changes a file that holds uncommitted work.
+
+    `_undo_squash` restores the item files from HEAD, so it would erase that work.
+    Case is ignored, and a file can stand where the item has a folder, or the reverse.
+    """
+    item_paths = [name.casefold() for name in code]
+
+    def collides(dirty: str) -> bool:
+        dirty = dirty.rstrip("/").casefold()
+        return any(
+            dirty == name or dirty.startswith(f"{name}/") or name.startswith(f"{dirty}/") for name in item_paths
+        )
+
+    at_risk = [entry for entry in _changes(root, RECORD_PATHS) if collides(entry[3:])]
+    _require_accepted(at_risk, f"item {item_id} changes files that you have not committed")
 
 
 def worktree_path(root: Path, item_id: str) -> Path:
@@ -300,9 +359,15 @@ def save(root: Path, item_id: str, wip: bool = False) -> dict:
     return {"commit": _commit_all(root, path, item_id, wip)}
 
 
-def check(root: Path, run_branch: str) -> dict:
-    """Fail if the main checkout left the run branch or holds changes that are not Relay records."""
-    _require_clean_checkout(root, run_branch)
+def check(root: Path, run_branch: str | None = None) -> dict:
+    """Fail if the main checkout holds changes that Relay does not accept.
+
+    With a run branch, also fail if the main checkout left it. A run has none before it starts.
+    """
+    if run_branch is None:
+        _require_clean_files(root)
+    else:
+        _require_clean_checkout(root, run_branch)
     return {"outcome": "clean"}
 
 
@@ -343,8 +408,11 @@ def _use_target_branch(root: Path, target: str, today: date) -> dict:
     if holder:
         raise WorktreeError(f"the target branch {target} is checked out in {holder}")
     if _git_line(root, "branch", "--show-current") != target:
-        if _git_line(root, "status", "--porcelain"):
-            raise WorktreeError(f"the main checkout has uncommitted changes, so Relay cannot switch to {target}")
+        # `git switch` keeps an allowed change, and refuses if the target would overwrite it.
+        _require_accepted(
+            _changes(root, _allowed_patterns(root)),
+            f"the main checkout has uncommitted changes, so Relay cannot switch to {target}",
+        )
         _git(root, "switch", "-q", target)
     runs = root / rs.RUNS_DIR
     taken = len(list(runs.glob(f"{today.isoformat()}-*"))) if runs.is_dir() else 0
@@ -381,11 +449,7 @@ def _require_clean_checkout(root: Path, run_branch: str) -> None:
     current = _git_line(root, "branch", "--show-current")
     if current != run_branch:
         raise WorktreeError(f"the main checkout is on `{current or 'a detached HEAD'}`, not on {run_branch}")
-    changed = _git(root, "status", "--porcelain", "--", *OUTSIDE_RECORDS).stdout.rstrip()
-    if changed:
-        raise WorktreeError(f"the main checkout has changes outside {' and '.join(RECORD_PATHS)}:\n{changed}")
-    if _has_staged_changes(root):
-        raise WorktreeError("the main checkout has staged changes, and the item commit would take them")
+    _require_clean_files(root)
 
 
 def _forbidden_changes(path: Path, base: str) -> list[str]:
@@ -496,6 +560,7 @@ def land(root: Path, item_id: str, run_branch: str) -> dict:
         raise WorktreeError(f"item {item_id} changes Relay records: {', '.join(forbidden)}")
     message = _commit_message(root, item_id)
     code = _git_paths(root, "diff", "-z", "--name-only", "--no-renames", tip, branch)
+    _require_untouched(root, item_id, code)
     _record_quick_scope(root, item_id, code)
     folder = root / rs.ITEMS_DIR / item_id
     state = rs.read_state(folder)
@@ -592,7 +657,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("close", "mark a grouped item done and commit its records", run_branch=True)
     add("remove", "remove the worktree and keep the branch")
     commands.add_parser("check", help="fail if the main checkout has changes").add_argument(
-        "--run-branch", required=True
+        "--run-branch", help="also fail if the main checkout is on another branch"
     )
     commands.add_parser("branch", help="choose and switch to the branch that collects the items of a run").add_argument(
         "--target", help="the branch that collects the items; replaces target_branch in .relay/config.json"
