@@ -119,7 +119,7 @@ From the last `SCHEDULE next` result, keep the lists `begun`, `landed`, `active`
 
 ### Watch the time limit
 
-A stage agent that waits without end sends no message. Run `SCHEDULE watch` with the Bash tool in the background (`run_in_background` true), and keep its task id. The command ends when a stage passes `stage_timeout_minutes` of `.relay/config.json`, and its end wakes you. `SCHEDULE next` then gives the `timeout` action.
+A stage agent that waits without end sends no message. If several results print `start_watch` true, start only one watch. Run `SCHEDULE watch` with the Bash tool in the background (`run_in_background` true), and keep its task id. The command ends when a stage passes `stage_timeout_minutes` of `.relay/config.json`, and its end wakes you. `SCHEDULE next` then gives the `timeout` action.
 
 ### Begin the item
 
@@ -134,6 +134,7 @@ A stage agent that waits without end sends no message. Run `SCHEDULE watch` with
 1. Run `WORKTREE create <id> --run-id <run id> --run-branch <branch>`. It moves a worktree that holds no work of its own to the tip of the run branch. Keep `path` (the work folder) and `base`. For a review item, keep `target` and `review_base` too. If the outcome is `lost` or `no-target`, go to "Block the item". If it exits with an error, go to "Stop the run".
 2. Start the agent from the table below, in the background. Use the description `<id> <stage>`.
 3. Run `SCHEDULE busy <id> <stage> --agent <agent id>`. The agent id is the `agentId` that the Agent tool returned. If the Agent tool did not start the agent, go to "Block the item".
+4. If it prints `start_watch` true, go to "Watch the time limit" before you end your turn.
 
 | Stage | Agent |
 |---|---|
@@ -172,7 +173,7 @@ A message tells you that a background agent ended. It names the agent. The name 
 4. Read the last line of the report.
    - A line that matches the table below is a success. Run the `STATE` command from the table.
    - A line `STATUS: blocked - ...`, a missing status line, or an agent error means the stage failed. Go to "Block the item". Do not run a `STATE` command for it.
-5. If a `STATE` command exits with an error, go to "Block the item" with the error text as the reason. One exception: if `STATE review <folder> pass` fails with an error that starts `the review has no evidence`, and this is the first time for this item, run the `review` stage again. Start `relay:reviewer` with the usual lines and one more line, `Evidence: <the error text>`. Then run `SCHEDULE busy <id> review --agent <agent id>`. If the second review fails in the same way, go to "Block the item".
+5. If a `STATE` command exits with an error, go to "Block the item" with the error text as the reason. One exception: if `STATE review <folder> pass` fails with an error that starts `the review has no evidence`, and this is the first time for this item, run the `review` stage again. Start `relay:reviewer` with the usual lines and one more line, `Evidence: <the error text>`. Then run `SCHEDULE busy <id> review --agent <agent id>`, and act on `start_watch`. If the second review fails in the same way, go to "Block the item".
 6. Run `SCHEDULE next`, and go on with the loop.
 
 | Stage | Last line of the report | Command |
@@ -190,7 +191,7 @@ The item is finished. It reaches the run branch now, and no other item reaches i
 1. Run `SCHEDULE busy <id> integrate`.
 2. Run `WORKTREE prepare <id> --run-branch <branch>`. If it exits with an error, go to "Stop the run". Otherwise act on `outcome`:
    - `ready` with `needs_check` false: go to step 4.
-   - `ready` with `needs_check` true: the run branch has code that the reviews did not see. Start `relay:integration-checker` in the background. The prompt is `Item folder: <absolute path>`, `Work folder: <path>`, `Base commit: <base>`, and one line `Earlier item folder: <absolute path>` for each id in `landed`. Then run `SCHEDULE agent <id> <agent id>`, and wait. The report of the agent continues at step 3.
+   - `ready` with `needs_check` true: the run branch has code that the reviews did not see. Start `relay:integration-checker` in the background. The prompt is `Item folder: <absolute path>`, `Work folder: <path>`, `Base commit: <base>`, and one line `Earlier item folder: <absolute path>` for each id in `landed`. Then run `SCHEDULE agent <id> <agent id>`. If it prints `start_watch` true, go to "Watch the time limit". Then wait. The report of the agent continues at step 3.
    - `conflict`: go to "Run the item again" with the failure `conflict`.
    - `refused`: go to "Block the item". The reason is that the item changed Relay records, and `files` names them.
 3. Read the last line of the report of the integration checker.

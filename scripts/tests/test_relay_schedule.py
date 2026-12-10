@@ -776,6 +776,14 @@ class CommandLineTests(unittest.TestCase):
         heartbeat.write_text(json.dumps({"at": sc.time.time() - sc.WATCH_STALE_SECONDS - 1}), encoding="utf-8")
         self.assertTrue(self.json_of("next")["start_watch"])
 
+    def test_the_call_that_names_an_agent_asks_for_a_watch(self):
+        self.json_of("init", "--items", "a,b", "--parallel", "1")
+        self.json_of("begin", "a")
+        self.assertEqual(self.json_of("busy", "a", "integrate"), {})
+        self.assertTrue(self.json_of("agent", "a", "x1")["start_watch"])
+        self.json_of("idle", "a")
+        self.assertTrue(self.json_of("busy", "a", "brief", "--agent", "x2")["start_watch"])
+
     def test_no_watch_without_a_time_limit_or_a_busy_agent(self):
         (self.root / ".relay").mkdir()
         (self.root / rs.CONFIG_FILE).write_text('{"stage_timeout_minutes": 0}', encoding="utf-8")

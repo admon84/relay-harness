@@ -799,6 +799,19 @@ def watch_alive(root: Path, run_id: str, now: float) -> bool:
     return text is not None and now - json.loads(text)["at"] <= WATCH_STALE_SECONDS
 
 
+def needs_watch(root: Path, run_id: str, run: RunState, now: float) -> bool:
+    """Whether the orchestrator must start a watch before it waits for its agents.
+
+    A late stage that is still busy would end a new watch at once, so it starts none.
+    """
+    return (
+        bool(run.stage_timeout)
+        and any(busy.agent for busy in run.busy.values())
+        and not overdue(run, now)
+        and not watch_alive(root, run_id, now)
+    )
+
+
 def _lock_identity(lock: Path) -> tuple[str, str] | None:
     info = rs.lock_info(lock, datetime.now())
     return (info["owner"], info["started"]) if info["held"] else None
@@ -899,13 +912,7 @@ def next_plan(root: Path, run_id: str, stop_after: str | None, now: float) -> di
     paused = (root / rs.PAUSE_FILE).exists()
     result = plan_next(items, run, read_rules(root, run_id, run), stop_after, paused, limit, blocked, now).to_json()
     result["brake"] = brake
-    # Only a run that waits needs a wake-up. A late stage that got no action would end a new watch at once.
-    result["start_watch"] = (
-        result["status"] == "waiting"
-        and bool(run.stage_timeout)
-        and not overdue(run, now)
-        and not watch_alive(root, run_id, now)
-    )
+    result["start_watch"] = result["status"] == "waiting" and needs_watch(root, run_id, run, now)
     # The brakes act on what the account holds now, so the run state only keeps the worst case, for the report.
     lowest = limit if brake and (run.lowest_limit == 0 or limit < run.lowest_limit) else run.lowest_limit
     if lowest != run.lowest_limit or (blocked and blocked != run.begin_blocked):
@@ -991,6 +998,9 @@ def _change(root: Path, run_id: str, args: argparse.Namespace, now: float) -> di
         run, item_id, busy = mark_finished(run, args.agent, now)
         result = {"id": item_id, "stage": busy.stage}
     write_run_state(root, run_id, run)
+    # The orchestrator ends its turn after it starts an agent, so the call that names the agent says it too.
+    if args.command == "agent" or (args.command == "busy" and args.agent):
+        result["start_watch"] = needs_watch(root, run_id, run, now)
     return result
 
 
