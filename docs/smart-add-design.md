@@ -1,6 +1,6 @@
 # Smarter add and status: design
 
-Status: built in 0.13.0, not released. The inference cases ran with `claude -p`, and one interactive session answered questions. No model run used `/relay:status`. The changelog lists the results. It builds on 0.12.0 (`docs/queue-options-design.md`).
+Status: built in 0.13.0, not released. The inference cases and one `/relay:status` call ran with `claude -p`, and one interactive session answered questions. The changelog lists the results. It builds on 0.12.0 (`docs/queue-options-design.md`).
 
 ## Goal
 
