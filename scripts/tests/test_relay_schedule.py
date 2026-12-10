@@ -761,6 +761,50 @@ class CommandLineTests(unittest.TestCase):
         rs.request_halt(self.root, "a")
         self.assertEqual(self.json_of("next")["actions"][0]["action"], "halt")
 
+    def start_busy_item(self):
+        self.json_of("init", "--items", "a,b", "--parallel", "1")
+        rq.update_queue(self.root / "QUEUE.md", lambda text: rq.start_item(text, 1, rq.date(2026, 12, 9))[0])
+        self.json_of("begin", "a")
+        self.json_of("busy", "a", "brief", "--agent", "x1")
+
+    def test_a_run_that_waits_asks_for_a_watch_unless_one_runs(self):
+        self.start_busy_item()
+        self.assertTrue(self.json_of("next")["start_watch"])
+        heartbeat = sc.watch_path(self.root, "r1")
+        heartbeat.write_text(json.dumps({"at": sc.time.time()}), encoding="utf-8")
+        self.assertFalse(self.json_of("next")["start_watch"])
+        heartbeat.write_text(json.dumps({"at": sc.time.time() - sc.WATCH_STALE_SECONDS - 1}), encoding="utf-8")
+        self.assertTrue(self.json_of("next")["start_watch"])
+
+    def test_no_watch_without_a_time_limit_or_a_busy_agent(self):
+        (self.root / ".relay").mkdir()
+        (self.root / rs.CONFIG_FILE).write_text('{"stage_timeout_minutes": 0}', encoding="utf-8")
+        self.start_busy_item()
+        self.assertFalse(self.json_of("next")["start_watch"])
+        (self.root / rs.CONFIG_FILE).unlink()
+        self.json_of("init", "--items", "a,b", "--parallel", "1")
+        self.assertFalse(self.json_of("next")["start_watch"])
+
+    def test_the_time_limit_comes_from_the_configuration_and_defaults_to_an_hour(self):
+        self.json_of("init", "--items", "a,b", "--parallel", "1")
+        self.assertEqual(sc.read_run_state(self.root, "r1").stage_timeout, 3600)
+        (self.root / ".relay" / "config.json").write_text('{"stage_timeout_minutes": 5}', encoding="utf-8")
+        self.json_of("init", "--items", "a,b", "--parallel", "1")
+        self.assertEqual(sc.read_run_state(self.root, "r1").stage_timeout, 300)
+
+    def test_a_bad_time_limit_stops_the_run(self):
+        (self.root / ".relay").mkdir()
+        for value in ("-1", "1441", "1.5", '"60"', "true", "null"):
+            with self.subTest(value=value):
+                (self.root / rs.CONFIG_FILE).write_text('{"stage_timeout_minutes": %s}' % value, encoding="utf-8")
+                code, _, err = self.call("init", "--items", "a,b")
+                self.assertEqual(code, 1)
+                self.assertIn("stage_timeout_minutes", err)
+
+    def test_a_watch_prints_nothing_without_a_run_lock(self):
+        self.start_busy_item()
+        self.assertEqual(self.call("watch")[:2], (0, ""))
+
     def test_every_call_records_the_last_action_in_the_run_lock(self):
         lock = rq.lock_path(self.root, rs.RUN_LOCK_FILE)
         rs.acquire_run_lock(lock, "me", sc.datetime(2020, 1, 1))
@@ -779,6 +823,102 @@ class CommandLineTests(unittest.TestCase):
         code, _, err = self.call("next")
         self.assertEqual(code, 1)
         self.assertIn("schedule init", err)
+
+
+def working(name, stage="impl", started=1000.0, agent="x1"):
+    return {name: sc.Busy(stage, agent, started)}
+
+
+class TimeoutTests(unittest.TestCase):
+    LIMIT = 600
+    LATE = 1000.0 + LIMIT + 1
+
+    def run_state(self, busy, names="ab"):
+        return make_run(names, begun=names, busy=busy, stage_timeout=self.LIMIT)
+
+    def test_a_stage_is_late_only_after_the_limit(self):
+        run = self.run_state(working("a"))
+        self.assertEqual(sc.overdue(run, 1000.0 + self.LIMIT), [])
+        self.assertEqual(sc.overdue(run, self.LATE), [{"id": "a", "stage": "impl", "agent": "x1", "minutes": 10}])
+
+    def test_no_stage_is_late_without_a_limit_or_a_start_time(self):
+        self.assertEqual(sc.overdue(make_run("a", busy=working("a")), self.LATE), [])
+        self.assertEqual(sc.overdue(self.run_state(working("a", started=0.0)), self.LATE), [])
+
+    def test_while_an_item_integrates_only_the_integration_can_be_late(self):
+        busy = {**working("a"), **working("b", stage=sc.INTEGRATE_STAGE, started=1500.0)}
+        self.assertEqual(sc.overdue(self.run_state(busy), self.LATE), [])
+        late = sc.overdue(self.run_state(busy), 1500.0 + self.LIMIT + 1)
+        self.assertEqual([entry["id"] for entry in late], ["b"])
+
+    def test_a_late_stage_gives_a_timeout_action(self):
+        result = plan([entry("a")], self.run_state(working("a"), "a"), now=self.LATE)
+        self.assertEqual(
+            result.actions, [{"action": "timeout", "id": "a", "stage": "impl", "agent": "x1", "minutes": 10}]
+        )
+
+    def test_a_stop_request_wins_over_the_time_limit(self):
+        result = plan([entry("a", halt=True)], self.run_state(working("a"), "a"), now=self.LATE)
+        self.assertEqual(kinds(result), [("halt", "a")])
+
+    def test_a_late_integration_times_out_also_with_a_stop_request(self):
+        run = self.run_state(working("a", stage=sc.INTEGRATE_STAGE), "a")
+        self.assertEqual(kinds(plan([entry("a", halt=True)], run, now=self.LATE)), [("timeout", "a")])
+
+    def test_a_timeout_waits_for_an_integration_that_starts_now(self):
+        items = [entry("a", state=FINISHED), entry("b")]
+        result = plan(items, self.run_state(working("b")), now=self.LATE)
+        self.assertEqual(kinds(result), [("integrate", "a")])
+        self.assertIn({"id": "b", "reason": "an integration is about to start"}, result.waiting)
+
+
+class WatchTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        (self.root / ".git").mkdir()
+        self.lock = rq.lock_path(self.root, rs.RUN_LOCK_FILE)
+        rs.acquire_run_lock(self.lock, "me", sc.datetime(2026, 12, 9))
+        self.now = 1000.0
+        self.write(make_run("a", busy=working("a"), stage_timeout=60))
+        self.heartbeats = []
+
+    def write(self, run):
+        sc.write_run_state(self.root, "r1", run)
+
+    def watch(self, on_sleep=lambda: None):
+        def sleep(seconds):
+            self.heartbeats.append(sc.watch_alive(self.root, "r1", self.now))
+            self.now += seconds
+            on_sleep()
+
+        return sc.watch(self.root, "r1", sleep, lambda: self.now)
+
+    def test_returns_the_late_stage_after_the_limit(self):
+        late = self.watch()
+        self.assertEqual([entry["id"] for entry in late], ["a"])
+        self.assertEqual(self.now, 1090.0)
+
+    def test_writes_a_heartbeat_while_it_waits_and_removes_it_at_the_end(self):
+        self.watch()
+        self.assertEqual(self.heartbeats, [True, True, True])
+        self.assertFalse(sc.watch_path(self.root, "r1").exists())
+
+    def test_ends_with_no_stage_if_the_run_releases_its_lock(self):
+        self.assertEqual(self.watch(lambda: rs.release_run_lock(self.lock, "me")), [])
+
+    def test_ends_if_another_run_holds_the_lock(self):
+        def another_run():
+            rs.release_run_lock(self.lock, None)
+            rs.acquire_run_lock(self.lock, "other", sc.datetime(2026, 12, 9, 1))
+
+        self.assertEqual(self.watch(another_run), [])
+
+    def test_does_nothing_without_a_lock(self):
+        rs.release_run_lock(self.lock, None)
+        self.assertEqual(self.watch(), [])
+        self.assertEqual(self.heartbeats, [])
 
 
 def with_options(name, mark="~", problem=None, **options):

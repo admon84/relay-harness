@@ -95,10 +95,11 @@ Repeat these steps until the status is `done`.
 
 1. Run `SCHEDULE next`. If the user gave `--stop-after`, add `--stop-after <stage>`. It prints a JSON object. Read `status`:
    - `actions`: do each action in `actions`, in order. Then run `SCHEDULE next` again.
-   - `waiting`: agents work, and nothing else can start. End your turn with one short line.
+   - `waiting`: agents work, and nothing else can start. If `start_watch` is true, go to "Watch the time limit". Then end your turn with one short line.
    - `stuck`: go to "Stop the run".
    - `done`: go to Step 3.
 2. If a message tells you that an agent ended, go to "An agent ended".
+3. If a message tells you that the watch command ended, run `SCHEDULE next`.
 
 From the last `SCHEDULE next` result, keep the lists `begun`, `landed`, `active`, `busy`, and `held`. Keep also `begin_blocked`, `brake`, `paused_by`, and `options_error`. You need them later. The result also gives `limit`, the number of items that can run at the same time now. If the usage of your account is high, a brake lowers it.
 
@@ -114,6 +115,11 @@ From the last `SCHEDULE next` result, keep the lists `begun`, `landed`, `active`
 | `halt` | Go to "Halt the item". |
 | `block` | Go to "Block the item". Use `reason` as the reason. |
 | `stop` | Go to "Stop the item". |
+| `timeout` | If `agent` is not `null`, stop that agent with the `TaskStop` tool. Then go to "Block the item". The reason is that the `<stage>` stage ran longer than `<minutes>` minutes. |
+
+### Watch the time limit
+
+A stage agent that waits without end sends no message. Run `SCHEDULE watch` with the Bash tool in the background (`run_in_background` true), and keep its task id. The command ends when a stage passes `stage_timeout_minutes` of `.relay/config.json`, and its end wakes you. `SCHEDULE next` then gives the `timeout` action.
 
 ### Begin the item
 
@@ -243,11 +249,13 @@ The user asked for `--stop-after`. The item stays in progress, and its worktree 
 
 The repository is not in a state that Relay can change safely. Change nothing more: no commit, no report, no `After run` step.
 
-1. For each entry in `busy` of the last `SCHEDULE next` result, stop its agent with the `TaskStop` tool.
+1. For each entry in `busy` of the last `SCHEDULE next` result, stop its agent with the `TaskStop` tool. If a watch command still runs, stop it too.
 2. Run `STATE unlock --owner ${CLAUDE_SESSION_ID}`.
 3. Give the user the error, the ids of the items that were at work, and the current branch. Say that their worktrees stay, and that `/relay:run` continues the items after the problem is fixed.
 
 ## Step 3: Report
+
+If a watch command still runs, stop it with the `TaskStop` tool. Otherwise its end wakes the session after the run.
 
 If `begun` is not empty:
 

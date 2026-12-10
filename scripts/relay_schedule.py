@@ -16,6 +16,7 @@ import json
 import re
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -28,6 +29,12 @@ import relay_state as rs
 DEFAULT_PARALLEL = 3
 MIN_PARALLEL = 1
 MAX_PARALLEL = 5
+DEFAULT_STAGE_TIMEOUT_MINUTES = 60
+MAX_STAGE_TIMEOUT_MINUTES = 24 * 60
+TIMEOUT_KEY = "stage_timeout_minutes"
+WATCH_INTERVAL_SECONDS = 30
+# A watch writes a heartbeat at each interval, so an older one means that no watch runs.
+WATCH_STALE_SECONDS = 3 * WATCH_INTERVAL_SECONDS
 RUNS_DIR = rs.RUNS_DIR
 SCHEDULE_FILE = "schedule.json"
 SCOPE_FILE = rs.SCOPE_FILE
@@ -61,6 +68,17 @@ def choose_limit(root: Path, flag: int | None) -> int:
     if "max_parallel" not in config:
         return DEFAULT_PARALLEL
     return parse_limit(config["max_parallel"], f"max_parallel in {root / rs.CONFIG_FILE}")
+
+
+def choose_stage_timeout(root: Path) -> int:
+    """The seconds that a stage can take, from `stage_timeout_minutes` in the configuration. 0 means no limit."""
+    minutes = rs.read_config(root).get(TIMEOUT_KEY, DEFAULT_STAGE_TIMEOUT_MINUTES)
+    if isinstance(minutes, bool) or not isinstance(minutes, int) or not 0 <= minutes <= MAX_STAGE_TIMEOUT_MINUTES:
+        raise ScheduleError(
+            f"{TIMEOUT_KEY} in {root / rs.CONFIG_FILE} must be a whole number"
+            f" from 0 to {MAX_STAGE_TIMEOUT_MINUTES}, not {minutes!r}"
+        )
+    return minutes * 60
 
 
 # ---- schedule and scope ----------------------------------------------------
@@ -170,6 +188,7 @@ class RunState:
     budget: rb.Budget | None = None
     lowest_limit: int = 0  # the lowest limit that a brake gave during the run; 0 if none
     begin_blocked: str | None = None  # why the budget stopped new items, once it did
+    stage_timeout: int = 0  # the seconds that a stage can take; 0 means no limit
 
     @property
     def effective_limit(self) -> int:
@@ -196,6 +215,7 @@ class RunState:
             budget=rb.Budget(**budget) if budget else None,
             lowest_limit=int(data.get("lowest_limit", 0)),
             begin_blocked=data.get("begin_blocked"),
+            stage_timeout=int(data.get("stage_timeout", 0)),
         )
 
 
@@ -259,6 +279,22 @@ def _require_member(run: RunState, item_id: str) -> None:
         raise ScheduleError(f"item {item_id} is not an item of this run")
 
 
+def overdue(run: RunState, now: float) -> list[dict]:
+    """The busy stages that passed the time limit of the run.
+
+    While an item integrates, only that stage can be late. To block another item
+    commits on the run branch, and that makes the prepared item old.
+    """
+    if not run.stage_timeout:
+        return []
+    integrating = {name for name, busy in run.busy.items() if busy.stage == INTEGRATE_STAGE}
+    return [
+        {"id": name, "stage": busy.stage, "agent": busy.agent, "minutes": run.stage_timeout // 60}
+        for name, busy in run.busy.items()
+        if (not integrating or name in integrating) and busy.started and now - busy.started > run.stage_timeout
+    ]
+
+
 # ---- the next actions ------------------------------------------------------
 
 
@@ -313,6 +349,7 @@ def plan_next(
     paused: bool,
     limit: int | None = None,
     begin_blocked: str | None = None,
+    now: float = 0.0,
 ) -> Plan:
     """What the run does next. `limit` and `begin_blocked` come from the brakes; they default to the run's."""
     limit = run.effective_limit if limit is None else limit
@@ -333,12 +370,17 @@ def plan_next(
     waiting: list[dict] = []
     integrating = any(busy.stage == INTEGRATE_STAGE for busy in run.busy.values())
     busy_stages = {busy.stage for busy in run.busy.values()}
+    late = {entry["id"]: entry for entry in overdue(run, now)}
 
     def wait(item: RunItem, reason: str) -> None:
         waiting.append({"id": item.id, "reason": reason})
 
     for item in active:
         busy = run.busy.get(item.id)
+        # A stop request wins, because it keeps the item in progress. It cannot stop an integration.
+        if item.id in late and not (item.halt and busy.stage != INTEGRATE_STAGE):
+            actions.append({"action": "timeout", **late[item.id]})
+            continue
         if item.halt:
             if busy and busy.stage == INTEGRATE_STAGE:
                 wait(item, "it integrates now, and the stop request waits for that")
@@ -393,7 +435,7 @@ def plan_next(
     if any(action["action"] == "integrate" for action in actions):
         # An integration check runs in the background. A commit of the run branch in that time would
         # make the prepared item old, so the records of a blocked or stopped item wait for it.
-        for action in [each for each in actions if each["action"] in ("block", "stop", "close")]:
+        for action in [each for each in actions if each["action"] in ("block", "stop", "close", "timeout")]:
             actions.remove(action)
             waiting.append({"id": action["id"], "reason": "an integration is about to start"})
 
@@ -745,6 +787,50 @@ def read_items(root: Path, run: RunState) -> list[RunItem]:
     return result
 
 
+# ---- watch -----------------------------------------------------------------
+
+
+def watch_path(root: Path, run_id: str) -> Path:
+    return rq.lock_path(root, f"watch-{run_id}.json")
+
+
+def watch_alive(root: Path, run_id: str, now: float) -> bool:
+    text = _read_optional(watch_path(root, run_id))
+    return text is not None and now - json.loads(text)["at"] <= WATCH_STALE_SECONDS
+
+
+def _lock_identity(lock: Path) -> tuple[str, str] | None:
+    info = rs.lock_info(lock, datetime.now())
+    return (info["owner"], info["started"]) if info["held"] else None
+
+
+def watch(
+    root: Path,
+    run_id: str,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.time,
+) -> list[dict]:
+    """Wait until a stage passes its time limit, and return the late stages. Empty if the run ends first.
+
+    The run starts this command in the background, so that its exit wakes the
+    orchestrator, which otherwise acts only when an agent ends.
+    """
+    lock = rq.lock_path(root, rs.RUN_LOCK_FILE)
+    holder = _lock_identity(lock)
+    heartbeat = watch_path(root, run_id)
+    try:
+        while holder and _lock_identity(lock) == holder:
+            late = overdue(read_run_state(root, run_id), clock())
+            if late:
+                return late
+            rq.write_text(heartbeat, json.dumps({"at": clock()}) + "\n")
+            sleep(WATCH_INTERVAL_SECONDS)
+        return []
+    finally:
+        # The next `schedule next` must see at once that no watch runs.
+        heartbeat.unlink(missing_ok=True)
+
+
 # ---- command line ----------------------------------------------------------
 
 
@@ -757,8 +843,9 @@ def init_run(root: Path, run_id: str, ids: list[str], flag: int | None, budget_f
         serial = "the run has one item"
     elif limit == 1:
         serial = "the limit is 1"
+    stage_timeout = choose_stage_timeout(root)
     budget = _start_budget(root, budget_flag, now)
-    run = RunState(tuple(ids), limit, serial, started=now, budget=budget)
+    run = RunState(tuple(ids), limit, serial, started=now, budget=budget, stage_timeout=stage_timeout)
     write_run_state(root, run_id, run)
     folder = root / RUNS_DIR / run_id
     folder.mkdir(parents=True, exist_ok=True)
@@ -810,8 +897,15 @@ def next_plan(root: Path, run_id: str, stop_after: str | None, now: float) -> di
     limit, brake = rb.brake_limit(run.effective_limit, session)
     blocked = rb.begin_blocker(run.budget, session, _ended(items, run))
     paused = (root / rs.PAUSE_FILE).exists()
-    result = plan_next(items, run, read_rules(root, run_id, run), stop_after, paused, limit, blocked).to_json()
+    result = plan_next(items, run, read_rules(root, run_id, run), stop_after, paused, limit, blocked, now).to_json()
     result["brake"] = brake
+    # Only a run that waits needs a wake-up. A late stage that got no action would end a new watch at once.
+    result["start_watch"] = (
+        result["status"] == "waiting"
+        and bool(run.stage_timeout)
+        and not overdue(run, now)
+        and not watch_alive(root, run_id, now)
+    )
     # The brakes act on what the account holds now, so the run state only keeps the worst case, for the report.
     lowest = limit if brake and (run.lowest_limit == 0 or limit < run.lowest_limit) else run.lowest_limit
     if lowest != run.lowest_limit or (blocked and blocked != run.begin_blocked):
@@ -853,6 +947,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("check", help="make the run serial if the schedule is missing or not usable")
     next_command = commands.add_parser("next", help="print what the run does next")
     next_command.add_argument("--stop-after", choices=rs.STOP_AFTER_CHOICES)
+    commands.add_parser("watch", help="wait until a stage passes its time limit, and print it")
     commands.add_parser("outcome", help="write outcome.json: what each item and stage took")
     commands.add_parser("notes", help="append the schedule section to the run report").add_argument(
         "--out", type=Path, required=True, help="the run report"
@@ -899,12 +994,15 @@ def _change(root: Path, run_id: str, args: argparse.Namespace, now: float) -> di
     return result
 
 
-def run(args: argparse.Namespace) -> dict:
+def run(args: argparse.Namespace) -> dict | None:
     root = args.root.resolve()
     now = time.time()
     if args.command == "init":
         ids = [name for name in args.items.split(",") if name]
         return init_run(root, args.run_id, ids, args.parallel, args.budget, now)
+    if args.command == "watch":
+        late = watch(root, args.run_id)
+        return {"late": late} if late else None  # the watch is no action of the run, so the lock stays as it is
     # Each call is an action of the run, so the lock shows how long ago the run last acted.
     rs.touch_run_lock(rq.lock_path(root, rs.RUN_LOCK_FILE), datetime.now())
     if args.command == "check":
@@ -921,7 +1019,9 @@ def run(args: argparse.Namespace) -> dict:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        rq.print_json(run(args))
+        result = run(args)
+        if result is not None:
+            rq.print_json(result)
     except (ScheduleError, rs.StateError, rq.QueueError) as error:
         print(f"relay_schedule.py: {error}", file=sys.stderr)
         return 1
