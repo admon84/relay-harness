@@ -34,6 +34,8 @@ A run first takes a lock, so that a second run cannot start. The `hook-runner` a
 
 The scheduler agent reads all items once and writes which items depend on others. Each plan also lists the files that it changes. `relay_schedule.py` uses both to decide which items run at the same time.
 
+A stage that passes its time limit blocks its item. The orchestrator wakes only for a message, so `relay-script schedule watch` runs in the background and ends at the limit.
+
 A failed review returns the item to the implementer, two times at most. After that, the item is blocked. A failed quality review also allows two rounds. After that, Relay commits the item and reports the open findings as quality debt. If a refactor breaks the proof command, the item is blocked.
 
 The proof command is the command that shows that the code of an item works. The implementer runs it.
@@ -54,7 +56,7 @@ Agents get a short prompt with folder paths. They exchange everything else throu
 | `.relay/runs/<run id>/` | Schedule, run report, timings | Scheduler agent and scripts |
 | `.relay/config.json`, `.relay/instructions.md` | Project configuration and steps | The user |
 | `.relay/lessons.md` | Known traps of the repository | Retro agent |
-| `.git/relay/` | Locks, run state, session cost | Scripts and hooks |
+| `.git/relay/` | Locks, run state, watch heartbeat, session cost | Scripts and hooks |
 | `.claude/worktrees/` | One git worktree for each active item | `relay_worktree.py` |
 
 One file lives outside the repository. `relay_proposals.py` keeps all prompt proposals in `~/.claude/relay/proposals.json`, which all target repositories share. The environment variable `RELAY_PROPOSALS_FILE` replaces that path.
@@ -65,8 +67,8 @@ Scripts:
 
 - `relay_queue.py` reads and changes `QUEUE.md`. It also holds the file helpers and locks that other scripts use.
 - `relay_state.py` holds the stage order, the review loops, the dry run, the run report, and the status output.
-- `relay_schedule.py` decides what the run does next and which items run at the same time.
-- `relay_worktree.py` makes worktrees, prepares and lands items, and checks the main checkout.
+- `relay_schedule.py` decides what the run does next and which items run at the same time. Its `watch` command waits for a stage that passes the time limit.
+- `relay_worktree.py` makes worktrees, prepares and lands items, checks the main checkout, and deletes old item branches.
 - `relay_options.py` holds the item options and the stages of each profile. It is pure code.
 - `relay_budget.py` applies the budget and slows the run near a usage limit.
 - `relay_git.py` answers branch questions for more than one script.
@@ -80,6 +82,7 @@ Hooks:
 - `loop-guard.ts` stops an agent that repeats the same failing call.
 - `session-file.ts` writes the session cost and usage, which a script cannot read.
 - `status-panel.tsx` draws the panel, `status-model.ts` holds its pure logic, and `mark-svg.ts` draws its marks.
+- `alerts.ts` raises a notification for a blocked item and for the end of a run.
 - `types/` declares the values that the panel keeps for a session.
 
 Other folders:

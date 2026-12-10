@@ -9,7 +9,7 @@ Relay keeps all of its other files in that same project:
 - `QUEUE.md` holds your items.
 - `.relay/items/<id>/` holds the files for each item: brief, research notes, plan, log, review, decisions, and test guide.
 - `.relay/runs/<run id>/RUN-REPORT.md` holds the report of each run.
-- `.relay/config.json` holds optional settings for the project: `proof_command`, `setup_command`, `max_parallel`, `max_cost_usd`, `item_cost_estimate_usd`, `target_branch`, and `allow_uncommitted`.
+- `.relay/config.json` holds optional settings for the project: `proof_command`, `setup_command`, `max_parallel`, `max_cost_usd`, `item_cost_estimate_usd`, `target_branch`, `allow_uncommitted`, and `stage_timeout_minutes`.
 - `.relay/instructions.md` holds optional steps that you add to a run. See Project instructions.
 - `.relay/lessons.md` holds the traps of the project that Relay learned. Each item can add up to three. You can edit or delete entries.
 - `.claude/worktrees/` holds the worktree of each item that is not complete. Git ignores it.
@@ -116,6 +116,16 @@ Two brakes protect your account. Both use figures that the Relay hooks module wr
   "item_cost_estimate_usd": 1.5
 }
 ```
+
+A time limit stops a stage that waits without end, for example for a permission prompt that nobody answers. The default is 60 minutes for each stage. To change it, set `stage_timeout_minutes` in `.relay/config.json`. The value is a whole number from 0 to 1440, and 0 turns the limit off. Relay stops if the value is wrong.
+
+```json
+{
+  "stage_timeout_minutes": 90
+}
+```
+
+When a stage passes the limit, the run stops its agent and blocks the item. `blocked.md` names the stage and the minutes. The other items go on. A background command, `relay-script schedule watch`, wakes the run at the limit. While an item integrates, Relay applies the limit only to the integration. No real run tested the time limit.
 
 The run report names the limit that was in force, the most agents that worked at the same time, the money that the session spent, and the items that stayed queued. `.relay/runs/<run id>/outcome.json` holds the time of each stage of each item, and the rounds and failures of the item. Use it to tune `max_parallel`.
 
@@ -314,7 +324,9 @@ If a run ends before the group is complete, the report lists the items under `Wa
 | `/relay:run --dry-run` | Print the stages, models, and hook points, and the option errors. Change nothing. |
 | `/relay:run --stop-after plan` | Stop each item after the brief and plan, so that you can read them first. Use `brief` or `impl` for other stop points. |
 | `/relay:status` | Show the queue, the options and next stage of each pending item, the items that wait for their group, and the option errors that stop a run. |
+| `/relay:answer <id>` | Answer the question of a blocked item, and put the item back in the queue. |
 | `/relay:clean` | Move all done items out of `QUEUE.md` into `.relay/queue-archive.md`. |
+| `/relay:clean --branches` | List the item branches that Relay no longer needs, and delete them after you agree. |
 | `/relay:pause` | Stop the active run after its current item. `--cancel` withdraws the request. |
 | `/relay:proposals` | Show the open prompt proposals, and record your decisions. `--all` shows the decided ones too. |
 
@@ -347,6 +359,8 @@ The first row has one mark for each item of this run, then the state of the queu
 | `●` | Yellow | Current item or stage |
 | `●` | Red | Blocked item, or failed stage |
 | `○` | Gray | Not finished: waiting, skipped, or stopped with `--stop-after` |
+
+Relay also sends a notification when an item becomes blocked, and when the run ends. It uses your notification channel and your `Notification` hooks, so Relay keeps no address and no token. If your notifications are off, you get none. In `claude -p` there is no terminal, so only your `Notification` hooks run. To get an alert on a phone, add such a hook to your own settings. No real run tested the alerts.
 
 If a run has more than 20 items, each item mark stands for more than one item. A failed review adds stages, so the stage count can grow. If an item is blocked, the `see` row gives the file with the question. After the run, the panel shows a summary. To clear it, press Dismiss or send a prompt.
 
@@ -400,13 +414,34 @@ One run can work in a project at a time. A run that crashed keeps its lock. If a
 6. Merge the run branch yourself, unless your `After run` step did it. To remove one item, run `git revert <commit>`.
 7. Leave the tested items in `QUEUE.md` for now. When the queue gets long, run `/relay:clean`. It moves every done item, with its details, to `.relay/queue-archive.md`. Relay never reads the archive, and the files in `.relay/items/` stay as they are. `/relay:status` tells you when more than 20 items are done.
 
-To retry a blocked item, take these steps:
+### Answer a blocked item
+
+| Command | Effect |
+|---|---|
+| `/relay:answer` | List the blocked items. |
+| `/relay:answer <id>` | Ask you each question of `blocked.md`, and save your answers. |
+| `/relay:answer <id> <text>` | Save your text as the answer, and ask nothing. |
+
+The command writes your answer in an `## Answer` section of `.relay/items/<id>/blocked.md`. Then it changes `[!]` to `[ ]` in `QUEUE.md`. It refuses during a run. If nobody can answer a question, for example in `claude -p`, give the answer as text.
+
+You can also do these steps by hand:
 
 1. Open `.relay/items/<id>/blocked.md`.
 2. Write your answer under each question.
 3. In `QUEUE.md`, change `[!]` to `[ ]`.
 
 The next run moves `blocked.md` to `blocked.previous.md`, and every stage agent reads it as a decision from you. The retry keeps the brief and the plan and builds the code again, on a new item branch. If you changed the item text in `QUEUE.md`, Relay reads the new text.
+
+### Delete old item branches
+
+Each item leaves a branch, `relay/item-<run id>/<id>`, and each retry adds one more. `/relay:clean --branches` shows which branches it can delete and which it keeps, with a reason. It deletes only after you agree. A branch can be deleted only if all of these are true:
+
+- No run is active.
+- The item is done, in `QUEUE.md` or in the archive.
+- A branch outside `relay/item-` contains the commit that `state.json` records for the item.
+- No worktree has the branch checked out.
+
+The branch of a blocked item stays, because it holds the only copy of its partial code. If you squashed the run branch into `main` and then deleted it, the item branches stay too. Delete those yourself.
 
 ## Prompt proposals
 
@@ -429,7 +464,7 @@ The import joins two proposals only if the file and the text are equal. A new so
 - Relay does not test a user interface in a browser. You do that test.
 - If a run crashes inside a stage, the partial changes stay in the worktree of the item. The next run continues there.
 - Worktrees separate files. They do not separate ports, databases, or services on your computer.
-- Relay does not delete item branches. Delete the old ones yourself.
+- Relay deletes item branches only with `/relay:clean --branches`.
 - On Windows, a path in a worktree can pass 260 characters, and then git cannot make the worktree. The git setting `core.longpaths` removes this limit.
 - If a program holds a file open, git cannot delete the worktree folder. Relay names the folder in its final message. Delete it when no program uses it.
 - Do not edit `QUEUE.md` while a run is active. Edit it between runs.

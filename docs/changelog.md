@@ -2,6 +2,20 @@
 
 Record each change to a prompt, and why. Start each entry with the plugin version and the date.
 
+## 0.14.0 - 2026-12-09 (unattended runs, not released)
+
+The scripts and the hooks have tests. No real run used the new or changed prompts. The design is in `docs/unattended-run-design.md`.
+
+- The new skill `/relay:answer` answers a blocked item and puts it back in the queue, with the new command `relay-script state answer`. Before, the user edited the marker in `QUEUE.md` by hand, and a wrong edit can break the item id.
+- The decision policy names the `## Answer` section of `blocked.md`, so that stage agents read the answer there too.
+- `/relay:clean --branches` lists the item branches that Relay no longer needs, and deletes them after a yes. The new command `relay-script worktree branches` decides. A branch of an item that is not done stays, because it can hold the only copy of its code.
+- A stage now has a time limit, `stage_timeout_minutes`, 60 minutes by default. The run skill has a new `timeout` action, which stops the agent and blocks the item. Before, one hung agent could hold a run and its lock forever.
+- The run skill starts `schedule watch` in the background when `schedule next` prints `start_watch`. It stops that command before the report and before it stops the run.
+- `schedule next` prints `start_watch` only when the run waits, because the skill reads it there. A watch removes its heartbeat when it ends, so that the next call can start a new one.
+- While an item integrates, only the integration can pass the limit. To block another item commits on the run branch, and the prepared item becomes old.
+- The status panel sends a notification for a blocked item and for the end of a run.
+- Raised the plugin version to 0.14.0.
+
 ## 0.13.0 - 2026-12-09 (smarter add, not released)
 
 The scripts have tests, `claude -p` ran the inference cases of the add skill, and one interactive session answered its questions. The design is in `docs/smart-add-design.md`.
