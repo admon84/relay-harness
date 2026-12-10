@@ -28,7 +28,7 @@ claude plugin install relay@relay-harness
 
 ## Use
 
-1. Add an item with `/relay:add <description>`, or edit `QUEUE.md` in the target repository.
+1. Add an item with `/relay:add <description>`, or edit `QUEUE.md` in the target repository. `/relay:add` sets the options that your words state, and asks before it removes a code review.
 2. An item can set options on indented `relay: key=value` lines: a shorter profile (`quick`), a branch review (`review`), a pause after the item, or a group. `docs/usage.md` explains them.
 3. Process the queue with `/relay:run`. Options: `--max N` limits the number of items, `--parallel N` sets how many items run at the same time (default 3, from 1 to 5), `--budget USD` stops new items when the money runs out, `--branch NAME` collects the items on a branch of your own, `--dry-run` prints the stages, models, and hook points without a model call, and `--stop-after brief|plan|impl` stops each item after that stage so that you can read the artifacts first. The next run continues from the stored stage.
 4. Check the queue with `/relay:status`.

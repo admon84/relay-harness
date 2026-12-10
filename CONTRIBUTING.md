@@ -24,6 +24,16 @@ claude plugin validate .
 claude plugin test .
 ```
 
+## Test the add skill
+
+The skill `/relay:add` decides from words, so unit tests do not cover it. This command runs 12 descriptions with `claude -p`. Each one is a paid model call, about $2 in total.
+
+```sh
+python evals/run_inference.py
+```
+
+To run one case and see the reply, add `--case 2 --show`. Run the cases after you change `skills/add/SKILL.md`.
+
 ## Rules
 
 - Raise `version` in `.claude-plugin/plugin.json` for each release.

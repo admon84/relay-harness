@@ -2,6 +2,21 @@
 
 Record each change to a prompt, and why. Start each entry with the plugin version and the date.
 
+## 0.13.0 - 2026-12-09 (smarter add, not released)
+
+The scripts have tests. No model call tested the new skill text yet. The design is in `docs/smart-add-design.md`.
+
+- `/relay:add` sets `profile=review` and `pause=after` when the words state them. Before, only a typed flag set an option.
+- It asks before it sets `profile=quick` or `group`, because `quick` removes the code review and `group` delays the test guides. If nobody can answer, it adds only what was stated and lists the suggestions.
+- It offers to split a text with several tasks. It keeps the words of the user, because a rewrite can add scope.
+- Its reply gives the reason for each option, and it can warn about a vague item or an item that needs a later one.
+- `queue add` puts a new group item after its group. Before, it refused an item that split its group, and the user moved it by hand.
+- `queue add` refuses a review of a branch that does not exist, with the rule that item start uses. Both call `relay_git.py`. Before, the item blocked in the run.
+- `queue add` prints where the item went.
+- `/relay:status` shows the options of each pending item, the items that wait for their group, and the errors that stop a run. It reads them with the new command `relay-script state overview`. Before, it ignored the options and errors that `queue list` held.
+- `evals/run_inference.py` runs 12 descriptions through the skill and reads the queue that each leaves.
+- Raised the plugin version to 0.13.0.
+
 ## 0.12.0 - 2026-12-09 (item options, not released)
 
 The scripts have tests, and a walk through the action loop with fake agents ran groups, quick items, a review item, both pauses, and a resume. The design is in `docs/queue-options-design.md`.

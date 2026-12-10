@@ -224,7 +224,7 @@ An option changes how Relay runs one item. Write it as an indented line under th
 
 Each option line holds one `key=value` pair. Relay removes the option lines from the text that the agents read. An unknown key, a bad value, a repeated key, or an empty value is an error. A `relay:` line that belongs to no item is also an error, for example after a blank line. An error stops the run before its first item, so a typing error never starts the wrong stages.
 
-To add an item with options, edit `QUEUE.md`, or give `/relay:add` a flag:
+To add an item with options, edit `QUEUE.md`, or run `/relay:add`. See Add an item. A flag sets an option without a question:
 
 | Flag | Option |
 |---|---|
@@ -232,6 +232,19 @@ To add an item with options, edit `QUEUE.md`, or give `/relay:add` a flag:
 | `--pause` | `pause=after` |
 | `--group <name>` | `group=<name>` |
 | `--review <branch>` | `profile=review` and `target=<branch>` |
+
+### Add an item
+
+`/relay:add` reads your description and the queue. It does not read your code. It does these things:
+
+- It sets `profile=review` with `target` if your words ask to read a named branch and change no code. It sets `pause=after` if your words ask Relay to stop after the task.
+- It asks before it sets `profile=quick` or `group`, also if your words say "no review". A flag or a typed `relay:` line needs no question.
+- It offers to split a text with several tasks that you can test separately. Each item keeps your words, and the items are in dependency order.
+- It puts a new item of a group after the last item of that group that is not done.
+- It refuses a review of a branch that does not exist. If only a remote has the branch, it uses the remote branch, for example `origin/feature/export-fix`.
+- Its reply names each option that it set, and why. It can warn that a run is likely to block a vague item.
+
+In `claude -p`, nobody can answer a question. `/relay:add` then adds one item with the options that you stated, and lists its suggestions.
 
 Relay reads the options when an item starts, and the item keeps them until it ends. If you edit them during that time, the final message warns you. A retry of a blocked item reads the queue again.
 
@@ -260,7 +273,7 @@ A `review` item reads the branch of another person and changes no code:
       Look at the date handling in particular.
 ```
 
-The target is a local branch or a remote branch such as `origin/feature/export-fix`. Relay does not fetch it, so fetch it first. If the branch does not exist, the item is blocked.
+The target is a local branch or a remote branch such as `origin/feature/export-fix`. Relay does not fetch it, so fetch it first. `/relay:add` refuses a branch that does not exist. If you write such a line by hand, the item is blocked.
 
 The findings are in `.relay/items/<id>/08-branch-review.md`. Relay does not post them or send a message. The agent reads the branch through git. It is told not to run code from that branch, but this is an instruction, not a technical barrier.
 
@@ -300,7 +313,7 @@ If a run ends before the group is complete, the report lists the items under `Wa
 | `/relay:run --max 3` | Stop after 3 items. |
 | `/relay:run --dry-run` | Print the stages, models, and hook points, and the option errors. Change nothing. |
 | `/relay:run --stop-after plan` | Stop each item after the brief and plan, so that you can read them first. Use `brief` or `impl` for other stop points. |
-| `/relay:status` | Show the queue and the next stage of each item. |
+| `/relay:status` | Show the queue, the options and next stage of each pending item, the items that wait for their group, and the option errors that stop a run. |
 | `/relay:clean` | Move all done items out of `QUEUE.md` into `.relay/queue-archive.md`. |
 | `/relay:pause` | Stop the active run after its current item. `--cancel` withdraws the request. |
 | `/relay:proposals` | Show the open prompt proposals, and record your decisions. `--all` shows the decided ones too. |

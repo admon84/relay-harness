@@ -1,6 +1,6 @@
 # Smarter add and status: design
 
-Status: proposed on 2026-12-09, not built. It builds on 0.12.0 (`docs/queue-options-design.md`) and gives 0.13.0.
+Status: built in 0.13.0, not released. No model call tested the skills yet. It builds on 0.12.0 (`docs/queue-options-design.md`).
 
 ## Goal
 
@@ -91,12 +91,14 @@ Relay still does not fetch. A line that you type by hand in `QUEUE.md` gets this
 
 `queue add` puts a new item with `group=<name>` after the last item of that group that is not done. A blocked item counts, so a retry does not split the group. If no such item exists, the new item goes to the end, as today. This replaces the present refusal of an item that splits its group.
 
+`queue add` still refuses in one case: the new item would split another group, which is around a blocked item of its group.
+
 `queue add` now prints JSON with these facts, and the reply uses them:
 
 | Field | Meaning |
 |---|---|
 | `title` | The title of the new item |
-| `after` | The title of the item directly above it, or `null` |
+| `after` | The title of the pending item above it, or `null` |
 | `after_pauses` | The item above has `pause=after`, so the run stops before the new item |
 | `later` | The titles of the pending items below the new item |
 
