@@ -2,6 +2,21 @@
 
 Record each change to a prompt, and why. Start each entry with the plugin version and the date.
 
+## 0.15.0 - 2026-12-09 (faster stages, not released)
+
+The scripts and the hooks have tests. No real run used the new prompts. The design is in `docs/faster-stages-design.md`.
+
+The evidence is about 50 `full` items from the runs in 0xDC from 2026-12-06 to 2026-12-09.
+
+- One agent, the new `planner`, writes the brief and the plan. It replaces `brief-writer` and `plan-writer`. In run 2026-12-09-1-2, the two agents took 9 to 15 minutes per item and read the same code.
+- The `full` profile is now `plan, impl, review, quality, test_guide, retro`. `--stop-after brief` is an error, and the run skill stops before its first command.
+- The brief has no Code map section, because it was a handoff between the two agents.
+- The planner has `maxTurns: 300`. It writes a first brief by its 30th tool call and a first plan by its 60th, so that a retry has a partial result.
+- The correctness reviewer runs on Sonnet. Its work is mostly commands, and the quality reviewer on Opus still reads each change. It failed 1 time in 48 items, and the item had no defect.
+- In round 1, the quality reviewer copies the proof command result from `04-review.md` and does not run the command. No code changed after the correctness review ran it. `relay_state.py` refuses `regressed` before the first refactor round.
+- An item that 0.14.0 started continues at `plan`, from its old `01-brief.md`.
+- Raised the plugin version to 0.15.0.
+
 ## 0.14.0 - 2026-12-09 (unattended runs)
 
 The scripts and the hooks have tests. A real test in `claude -p` covered the time limit and the alerts. The design is in `docs/unattended-run-design.md`.

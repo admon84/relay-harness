@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 PROFILES = {
-    "full": ("brief", "plan", "impl", "review", "quality", "test_guide", "retro"),
+    "full": ("plan", "impl", "review", "quality", "test_guide", "retro"),
     "quick": ("impl", "test_guide"),
     "review": ("branch_review",),
 }

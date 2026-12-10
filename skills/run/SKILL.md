@@ -1,7 +1,7 @@
 ---
 name: run
-description: Process the Relay queue. Each queued item goes through brief, plan, code, two reviews, a test guide, and a retro. A profile can shorten these stages. Each stage has a fresh agent. Items that touch different files run at the same time.
-argument-hint: "[--max N] [--parallel N] [--budget USD] [--branch NAME] [--dry-run] [--stop-after brief|plan|impl]"
+description: Process the Relay queue. Each queued item goes through plan, code, two reviews, a test guide, and a retro. A profile can shorten these stages. Each stage has a fresh agent. Items that touch different files run at the same time.
+argument-hint: "[--max N] [--parallel N] [--budget USD] [--branch NAME] [--dry-run] [--stop-after plan|impl]"
 disable-model-invocation: true
 model: sonnet
 allowed-tools: Bash(relay-script *) Bash(git *) Read Write Glob TaskStop
@@ -18,7 +18,7 @@ Arguments: `$ARGUMENTS`
 - `--budget USD`: if the money that remains cannot pay for one more item, start no new item. It replaces `max_cost_usd` in `.relay/config.json`. Items that already run finish.
 - `--branch NAME`: collect the items on that existing branch, and make no run branch. It replaces `target_branch` in `.relay/config.json`.
 - `--dry-run`: print the plan and stop. Make no model calls and no changes.
-- `--stop-after brief|plan|impl`: stop each item after that stage. The item stays in progress, and the next run continues it.
+- `--stop-after plan|impl`: stop each item after that stage. The item stays in progress, and the next run continues it. If the value is not `plan` or `impl`, say so and stop. Run no command.
 
 ## Rules
 
@@ -138,8 +138,7 @@ A stage agent that waits without end sends no message. If several results print 
 
 | Stage | Agent |
 |---|---|
-| `brief` | `relay:brief-writer` |
-| `plan` | `relay:plan-writer` |
+| `plan` | `relay:planner` |
 | `impl` | `relay:implementer` |
 | `review` | `relay:reviewer` |
 | `fix` | `relay:implementer`, with one more prompt line, `Fix round: <n>` |
@@ -160,7 +159,7 @@ The exceptions are the lines of the table above, and these:
 
 - If the action has a `profile` of `quick`, add the line `Profile: quick`.
 - Only a `retro` action can have a `group` list. If the action has one, add one line `Group item folder: <absolute path>` for each id in it. Never add that line to another stage.
-- For the `brief` and `plan` stages, add one line `Other item folder: <absolute path>` for each other id in `active`. The agent reads those items to avoid a conflict and a double decision.
+- For the `plan` stage, add one line `Other item folder: <absolute path>` for each other id in `active`. The agent reads those items to avoid a conflict and a double decision.
 - For a second run of the reviewer, add the `Evidence:` line that "An agent ended" describes. `<n>` is the number of rounds so far plus one: `fix_rounds` for a fix round, `refactor_rounds` for a refactor round. Read it from `STATE show <folder>`.
 
 ### An agent ended
@@ -178,7 +177,7 @@ A message tells you that a background agent ended. It names the agent. The name 
 
 | Stage | Last line of the report | Command |
 |---|---|---|
-| `brief`, `plan`, `impl`, `test_guide`, `retro`, `branch_review` | `STATUS: done` | `STATE done <folder> <stage>` |
+| `plan`, `impl`, `test_guide`, `retro`, `branch_review` | `STATUS: done` | `STATE done <folder> <stage>` |
 | `review` | `STATUS: pass` or `STATUS: fail - ...` | `STATE review <folder> pass` or `fail` |
 | `fix` | `STATUS: done` | `STATE fix <folder>` |
 | `quality` | `STATUS: pass`, `STATUS: fail - ...`, or `STATUS: regressed - ...` | `STATE quality <folder> pass`, `fail`, or `regressed` |

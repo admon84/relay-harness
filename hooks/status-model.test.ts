@@ -64,6 +64,7 @@ describe('parsing', () => {
     expect(parseRunArgs('')).toEqual({ isDryRun: false, max: null, stopAfter: null })
     expect(parseRunArgs('--max 2')).toEqual({ isDryRun: false, max: 2, stopAfter: null })
     expect(parseRunArgs('--stop-after impl')).toEqual({ isDryRun: false, max: null, stopAfter: 'impl' })
+    expect(parseRunArgs('--stop-after brief')).toEqual({ isDryRun: false, max: null, stopAfter: null })
     expect(parseRunArgs('--max=3 --dry-run')).toEqual({ isDryRun: true, max: 3, stopAfter: null })
   })
 })
@@ -240,12 +241,12 @@ describe('layout', () => {
       id: '2026-12-06-other-item',
       title: 'Fix the export button',
       next: { stage: 'plan', reason: null },
-      stages: [stage('brief', 'done'), stage('plan', 'next', { agent: 'plan-writer' })],
+      stages: [stage('plan', 'next', { agent: 'planner' })],
     })
     const run = apply(
       started,
       agent(true, 'k1'),
-      { type: 'agentStarted', key: 'k2', agentType: 'relay:plan-writer', itemId: second.id, isBackground: true, now: 0 },
+      { type: 'agentStarted', key: 'k2', agentType: 'relay:planner', itemId: second.id, isBackground: true, now: 0 },
       named('k1', 'a1', 'claude-sonnet-5-5'),
       named('k2', 'a2', 'claude-opus-5-5'),
     )!
@@ -253,9 +254,9 @@ describe('layout', () => {
     expect(rowsOf(run, status([item('in_progress'), second], 1), 120_000)).toEqual([
       'Relay   \u25cf\u25cf\u25cb          2 working \u00b7 0/3 done',
       'item    \u25cf\u25cf           review \u00b7 Add retry backoff to the fetch client',
-      'item    \u25cf\u25cf           plan \u00b7 Fix the export button',
+      'item    \u25cf            plan \u00b7 Fix the export button',
       'agent   reviewer \u00b7 sonnet \u00b7 2 min \u00b7 retry-backoff',
-      '        plan-writer \u00b7 opus \u00b7 2 min \u00b7 other-item',
+      '        planner \u00b7 opus \u00b7 2 min \u00b7 other-item',
     ])
   })
 

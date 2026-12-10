@@ -16,9 +16,9 @@ import relay_state as rs  # noqa: E402
 FINISHED = rs.ItemState(
     completed=rs.DONE_STAGES, review=rs.LoopState(("pass",)), quality=rs.LoopState(("pass",))
 )
-PLANNED = ("brief", "plan")
+PLANNED = ("plan",)
 RETRO_NEXT = rs.ItemState(
-    completed=("brief", "plan", "impl", "test_guide"),
+    completed=("plan", "impl", "test_guide"),
     review=rs.LoopState(("pass",)),
     quality=rs.LoopState(("pass",)),
 )
@@ -169,7 +169,7 @@ class BeginTests(unittest.TestCase):
 
     def test_an_active_item_uses_a_place(self):
         items = [entry("a"), entry("b", mark=" "), entry("c", mark=" ")]
-        result = plan(items, make_run("abc", begun="a", limit=2, busy={"a": sc.Busy("brief")}))
+        result = plan(items, make_run("abc", begun="a", limit=2, busy={"a": sc.Busy("plan")}))
         self.assertEqual(kinds(result), [("begin", "b")])
 
     def test_a_serial_run_begins_one_item(self):
@@ -182,14 +182,14 @@ class BeginTests(unittest.TestCase):
         self.assertEqual(result.actions[0]["status"], "in_progress")
 
     def test_a_pause_begins_no_item_but_active_items_continue(self):
-        items = [entry("a", state=rs.ItemState(completed=("brief",))), entry("b", mark=" ")]
+        items = [entry("a", state=rs.ItemState(completed=PLANNED)), entry("b", mark=" ")]
         result = plan(items, make_run("ab", begun="a"), paused=True)
         self.assertEqual(kinds(result), [("stage", "a")])
 
     def test_an_exclusive_item_waits_until_no_item_is_active_and_holds_back_later_items(self):
         rules = {"b": sc.Rule(exclusive=True, reason="x")}
         items = [entry("a"), entry("b", mark=" "), entry("c", mark=" ")]
-        result = plan(items, make_run("abc", begun="a", busy={"a": sc.Busy("brief")}), rules)
+        result = plan(items, make_run("abc", begun="a", busy={"a": sc.Busy("plan")}), rules)
         self.assertEqual(result.actions, [])
 
     def test_an_exclusive_item_begins_alone_and_blocks_all_that_follow(self):
@@ -200,13 +200,13 @@ class BeginTests(unittest.TestCase):
     def test_nothing_begins_while_an_exclusive_item_is_active(self):
         rules = {"a": sc.Rule(exclusive=True, reason="x")}
         items = [entry("a"), entry("b", mark=" ")]
-        result = plan(items, make_run("ab", begun="a", busy={"a": sc.Busy("brief")}), rules)
+        result = plan(items, make_run("ab", begun="a", busy={"a": sc.Busy("plan")}), rules)
         self.assertEqual(result.actions, [])
 
     def test_an_item_waits_until_the_item_that_it_needs_is_on_the_run_branch(self):
         rules = {"b": sc.Rule(("a",), reason="x")}
         items = [entry("a"), entry("b", mark=" "), entry("c", mark=" ")]
-        busy = {"a": sc.Busy("brief")}
+        busy = {"a": sc.Busy("plan")}
         result = plan(items, make_run("abc", begun="a", busy=busy), rules)
         self.assertEqual(kinds(result), [("begin", "c")])
         items[0] = entry("a", mark="x")
@@ -236,28 +236,28 @@ class BeginTests(unittest.TestCase):
 
 class StageTests(unittest.TestCase):
     def test_each_idle_active_item_gets_its_next_stage(self):
-        items = [entry("a"), entry("b", state=rs.ItemState(completed=("brief",)))]
+        items = [entry("a", state=rs.ItemState(completed=PLANNED)), entry("b")]
         result = plan(items, make_run("ab", begun="ab"))
         self.assertEqual(result.actions, [
-            {"action": "stage", "id": "a", "stage": "brief"},
+            {"action": "stage", "id": "a", "stage": "impl"},
             {"action": "stage", "id": "b", "stage": "plan"},
         ])
 
     def test_an_item_with_an_agent_gets_no_new_stage(self):
-        result = plan([entry("a")], make_run("a", begun="a", busy={"a": sc.Busy("brief", "x1")}))
+        result = plan([entry("a")], make_run("a", begun="a", busy={"a": sc.Busy("plan", "x1")}))
         self.assertEqual((result.status, result.actions), ("waiting", []))
 
     def test_an_item_that_is_not_begun_gets_no_stage(self):
         self.assertEqual(plan([entry("a")], make_run("a")).actions[0]["action"], "begin")
 
     def test_a_stop_after_makes_a_stop_action(self):
-        items = [entry("a", state=rs.ItemState(completed=("brief",)))]
-        result = plan(items, make_run("a", begun="a"), stop_after="brief")
+        items = [entry("a", state=rs.ItemState(completed=PLANNED))]
+        result = plan(items, make_run("a", begun="a"), stop_after="plan")
         self.assertEqual(kinds(result), [("stop", "a")])
 
     def test_a_stopped_item_is_not_active_and_its_place_is_free(self):
-        items = [entry("a", state=rs.ItemState(completed=("brief",))), entry("b", mark=" ")]
-        result = plan(items, make_run("ab", begun="a", stopped=("a",), limit=1), stop_after="brief")
+        items = [entry("a", state=rs.ItemState(completed=PLANNED)), entry("b", mark=" ")]
+        result = plan(items, make_run("ab", begun="a", stopped=("a",), limit=1), stop_after="plan")
         self.assertEqual(kinds(result), [("begin", "b")])
 
     def test_a_blocked_step_makes_a_block_action_with_its_reason(self):
@@ -280,9 +280,9 @@ class StageTests(unittest.TestCase):
         self.assertEqual(result.waiting[0]["id"], "a")
 
     def test_other_stages_run_at_the_same_time(self):
-        items = [entry("a", state=rs.ItemState(completed=("brief", "plan", "impl"))), entry("b")]
+        items = [entry("a", state=rs.ItemState(completed=("plan", "impl"))), entry("b")]
         result = plan(items, make_run("ab", begun="ab"))
-        self.assertEqual([action["stage"] for action in result.actions], ["review", "brief"])
+        self.assertEqual([action["stage"] for action in result.actions], ["review", "plan"])
 
 
 class ImplementationGateTests(unittest.TestCase):
@@ -305,7 +305,7 @@ class ImplementationGateTests(unittest.TestCase):
         self.assertEqual(kinds(plan(items, make_run("ab", begun="ab")))[0], ("stage", "a"))
 
     def test_an_item_waits_while_the_scope_of_an_earlier_item_is_not_known(self):
-        items = [entry("a", state=rs.ItemState(completed=("brief",))), self.planned("b", ("src/b.py",))]
+        items = [entry("a"), self.planned("b", ("src/b.py",))]
         result = plan(items, make_run("ab", begun="ab"))
         self.assertEqual(kinds(result), [("stage", "a")])
         self.assertIn("not known", result.waiting[0]["reason"])
@@ -325,7 +325,7 @@ class ImplementationGateTests(unittest.TestCase):
         self.assertEqual(kinds(result), [("stage", "b")])
 
     def test_the_gate_covers_only_the_first_implementation(self):
-        state = rs.ItemState(completed=("brief", "plan", "impl"))
+        state = rs.ItemState(completed=("plan", "impl"))
         items = [self.planned("a", ("src/a.py",)), entry("b", state=state, scope=("src/a.py",))]
         self.assertEqual(kinds(plan(items, make_run("ab", begun="ab"))), [("stage", "a"), ("stage", "b")])
 
@@ -389,7 +389,7 @@ class StatusTests(unittest.TestCase):
 
     def test_the_run_waits_while_an_agent_works(self):
         items = [entry("a")]
-        result = plan(items, make_run("a", begun="a", busy={"a": sc.Busy("brief", "x1")}))
+        result = plan(items, make_run("a", begun="a", busy={"a": sc.Busy("plan", "x1")}))
         self.assertEqual(result.status, "waiting")
 
 
@@ -459,13 +459,13 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(sc.mark_idle(make_run("a"), "a", now=5.0).history, ())
 
     def test_a_stage_with_no_start_time_adds_nothing(self):
-        run = sc.mark_idle(sc.mark_busy(make_run("a"), "a", "brief", None), "a", now=5.0)
+        run = sc.mark_idle(sc.mark_busy(make_run("a"), "a", "plan", None), "a", now=5.0)
         self.assertEqual(run.history, ())
 
     def test_the_peak_is_the_most_stages_at_the_same_time(self):
         run = make_run("abc")
         for name in "abc":
-            run = sc.mark_busy(run, name, "brief", None, now=1.0)
+            run = sc.mark_busy(run, name, "plan", None, now=1.0)
         run = sc.mark_idle(sc.mark_idle(run, "a", now=2.0), "b", now=2.0)
         self.assertEqual(sc.mark_busy(run, "a", "plan", None, now=3.0).peak, 3)
 
@@ -481,8 +481,8 @@ class OutcomeTests(unittest.TestCase):
         )
         items = [entry("a", state=state, mark="x"), entry("b", mark="!"), entry("c", mark=" ")]
         run = make_run("abc", begun="ab", limit=3, started=100.0, peak=2, history=(
-            {"item": "a", "stage": "brief", "seconds": 10.0},
-            {"item": "a", "stage": "plan", "seconds": 20.5},
+            {"item": "a", "stage": "plan", "seconds": 10.0},
+            {"item": "a", "stage": "impl", "seconds": 20.5},
         ))
         result = sc.build_outcome("r1", items, run, now=400.0, spent=3.456)
         self.assertEqual((result["seconds"], result["peak_agents"], result["cost_usd"]), (300.0, 2, 3.46))
@@ -521,7 +521,7 @@ class OutcomeTests(unittest.TestCase):
 
 class FactsTests(unittest.TestCase):
     def test_the_plan_names_the_begun_and_landed_items_and_the_busy_agents(self):
-        items = [entry("a", mark="x"), entry("b", state=rs.ItemState(completed=("brief",)))]
+        items = [entry("a", mark="x"), entry("b", state=rs.ItemState(completed=PLANNED))]
         run = make_run("ab", begun="ab", landed=("a",), busy={"b": sc.Busy("plan", "x7")})
         result = plan(items, run).to_json()
         self.assertEqual(result["begun"], ["a", "b"])
@@ -536,12 +536,12 @@ class RunStateTests(unittest.TestCase):
         self.assertEqual(run.stale, ())
 
     def test_another_stage_keeps_the_old_plan_mark(self):
-        self.assertEqual(sc.mark_busy(make_run("a", stale=("a",)), "a", "brief", None).stale, ("a",))
+        self.assertEqual(sc.mark_busy(make_run("a", stale=("a",)), "a", "impl", None).stale, ("a",))
 
     def test_an_item_cannot_start_two_stages(self):
-        run = sc.mark_busy(make_run("a"), "a", "brief", None)
+        run = sc.mark_busy(make_run("a"), "a", "plan", None)
         with self.assertRaises(sc.ScheduleError):
-            sc.mark_busy(run, "a", "plan", None)
+            sc.mark_busy(run, "a", "impl", None)
 
     def test_two_items_cannot_integrate_at_the_same_time(self):
         run = sc.mark_busy(make_run("ab"), "a", sc.INTEGRATE_STAGE, None)
@@ -549,7 +549,7 @@ class RunStateTests(unittest.TestCase):
             sc.mark_busy(run, "b", sc.INTEGRATE_STAGE, None)
 
     def test_the_agent_of_a_stage_can_be_named_after_it_started(self):
-        run = sc.mark_agent(sc.mark_busy(make_run("a"), "a", "brief", None), "a", "x1")
+        run = sc.mark_agent(sc.mark_busy(make_run("a"), "a", "plan", None), "a", "x1")
         self.assertEqual(run.busy["a"].agent, "x1")
 
     def test_a_finished_agent_names_its_item_and_stage_and_frees_the_item(self):
@@ -567,7 +567,7 @@ class RunStateTests(unittest.TestCase):
                 change(make_run("a"), "z")
 
     def test_the_state_survives_a_round_trip_through_json(self):
-        run = sc.mark_busy(sc.mark_begun(make_run("ab", serial="why", stale=("b",)), "a"), "a", "brief", "x1")
+        run = sc.mark_busy(sc.mark_begun(make_run("ab", serial="why", stale=("b",)), "a"), "a", "plan", "x1")
         self.assertEqual(sc.RunState.from_json(json.loads(json.dumps(run.to_json()))), run)
 
 
@@ -586,8 +586,8 @@ class LandedTests(unittest.TestCase):
 
     def test_an_item_with_code_or_without_a_plan_keeps_its_plan(self):
         landed = entry("a", mark="x", scope=("src/a.py",))
-        coded = entry("b", state=rs.ItemState(completed=("brief", "plan", "impl")), scope=("src/a.py",))
-        unplanned = entry("c", state=rs.ItemState(completed=("brief",)), scope=None)
+        coded = entry("b", state=rs.ItemState(completed=("plan", "impl")), scope=("src/a.py",))
+        unplanned = entry("c", scope=None)
         self.assertEqual(sc.landed([landed, coded, unplanned], make_run("abc", begun="abc"), "a").stale, ())
 
     def test_the_landed_items_are_recorded_in_order(self):
@@ -683,11 +683,11 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual((first["action"], first["id"], first["line"], first["status"]), ("begin", "a", 1, "queued"))
         rq.update_queue(self.root / "QUEUE.md", lambda text: rq.start_item(text, 1, rq.date(2026, 12, 9))[0])
         self.json_of("begin", "a")
-        self.assertEqual(self.json_of("next")["actions"], [{"action": "stage", "id": "a", "stage": "brief"}])
-        self.json_of("busy", "a", "brief", "--agent", "x1")
+        self.assertEqual(self.json_of("next")["actions"], [{"action": "stage", "id": "a", "stage": "plan"}])
+        self.json_of("busy", "a", "plan", "--agent", "x1")
         self.assertEqual(self.json_of("next")["status"], "waiting")
-        self.assertEqual(self.json_of("finished", "--agent", "x1"), {"id": "a", "stage": "brief"})
-        self.assertEqual(self.json_of("next")["actions"][0]["stage"], "brief")
+        self.assertEqual(self.json_of("finished", "--agent", "x1"), {"id": "a", "stage": "plan"})
+        self.assertEqual(self.json_of("next")["actions"][0]["stage"], "plan")
 
     def test_a_pause_request_stops_new_items(self):
         self.json_of("init", "--items", "a,b", "--parallel", "1")
@@ -698,7 +698,7 @@ class CommandLineTests(unittest.TestCase):
     def test_the_agent_of_a_busy_stage_can_be_named_later(self):
         self.json_of("init", "--items", "a,b", "--parallel", "1")
         self.json_of("begin", "a")
-        self.json_of("busy", "a", "brief")
+        self.json_of("busy", "a", "plan")
         self.json_of("agent", "a", "x9")
         self.assertEqual(self.json_of("finished", "--agent", "x9")["id"], "a")
 
@@ -743,11 +743,11 @@ class CommandLineTests(unittest.TestCase):
     def test_the_outcome_file_and_the_notes_are_written(self):
         self.json_of("init", "--items", "a,b", "--parallel", "1")
         self.json_of("begin", "a")
-        self.json_of("busy", "a", "brief", "--agent", "x1")
+        self.json_of("busy", "a", "plan", "--agent", "x1")
         self.json_of("finished", "--agent", "x1")
         written = Path(self.json_of("outcome")["written"])
         data = json.loads(written.read_text(encoding="utf-8"))
-        self.assertEqual((data["run_id"], data["items"]["a"]["stages"][0]["stage"]), ("r1", "brief"))
+        self.assertEqual((data["run_id"], data["items"]["a"]["stages"][0]["stage"]), ("r1", "plan"))
         report = self.root / ".relay" / "runs" / "r1" / "RUN-REPORT.md"
         report.write_text("# Run report: r1\n", encoding="utf-8")
         self.json_of("notes", "--out", str(report))
@@ -765,7 +765,7 @@ class CommandLineTests(unittest.TestCase):
         self.json_of("init", "--items", "a,b", "--parallel", "1")
         rq.update_queue(self.root / "QUEUE.md", lambda text: rq.start_item(text, 1, rq.date(2026, 12, 9))[0])
         self.json_of("begin", "a")
-        self.json_of("busy", "a", "brief", "--agent", "x1")
+        self.json_of("busy", "a", "plan", "--agent", "x1")
 
     def test_a_run_that_waits_asks_for_a_watch_unless_one_runs(self):
         self.start_busy_item()
@@ -782,7 +782,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(self.json_of("busy", "a", "integrate"), {})
         self.assertTrue(self.json_of("agent", "a", "x1")["start_watch"])
         self.json_of("idle", "a")
-        self.assertTrue(self.json_of("busy", "a", "brief", "--agent", "x2")["start_watch"])
+        self.assertTrue(self.json_of("busy", "a", "plan", "--agent", "x2")["start_watch"])
 
     def test_no_watch_without_a_time_limit_or_a_busy_agent(self):
         (self.root / ".relay").mkdir()
@@ -1104,7 +1104,7 @@ def member(name, completed=(), mark="~", landed=False, waiting=True, group="ui",
 
 
 class GroupScheduleTests(unittest.TestCase):
-    BUILT = ("brief", "plan", "impl")
+    BUILT = ("plan", "impl")
 
     def test_a_built_member_is_integrated_while_the_others_still_run(self):
         items = [member("a", self.BUILT), member("b", PLANNED)]
@@ -1214,7 +1214,7 @@ class OpenGroupTests(unittest.TestCase):
 class GroupResumeTests(unittest.TestCase):
     def paused_member(self):
         state = rs.ItemState(
-            completed=("brief", "plan", "impl"),
+            completed=("plan", "impl"),
             review=rs.LoopState(("pass",)),
             quality=rs.LoopState(("pass",)),
             options=ro.Options((("group", "ui"), ("pause", "after"))),

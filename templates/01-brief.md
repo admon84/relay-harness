@@ -16,13 +16,6 @@ What is true when the work is done. One short paragraph.
 
 - What this item does not change, even if it looks related.
 
-## Code map
-
-The code that the change touches, as the brief writer read it at base commit `<commit>`. The plan writer trusts these facts and does not read the code again to find them.
-
-| Path and lines | Symbol | Fact |
-|---|---|---|
-
 ## Decisions
 
 Each choice that the brief made. The same entries are in `decisions.md`.
