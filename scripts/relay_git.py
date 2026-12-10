@@ -43,6 +43,16 @@ def remote_branches_named(root: Path, name: str) -> list[str]:
     return [short for short in short_names if short.partition("/")[2] == name]
 
 
+def branches_containing(root: Path, commit: str) -> list[str]:
+    """The local branches that contain `commit`. A commit that the repository does not hold is on none."""
+    if _git(root, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}").returncode:
+        return []
+    result = _git(root, "for-each-ref", f"--contains={commit}", "--format=%(refname)", LOCAL_PREFIX)
+    if result.returncode:
+        raise GitError(f"cannot list the branches that contain {commit}: {result.stderr.strip()}")
+    return [ref.removeprefix(LOCAL_PREFIX) for ref in result.stdout.splitlines()]
+
+
 def branch_problem(root: Path, name: str) -> str | None:
     """Why a review cannot read the branch `name`, or None if it can."""
     if branch_ref(root, name):
