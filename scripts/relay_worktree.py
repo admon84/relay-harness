@@ -23,6 +23,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import date
 from pathlib import Path
 
+import relay_git as rg
 import relay_queue as rq
 import relay_state as rs
 
@@ -287,14 +288,13 @@ def _review_refs(root: Path, target: str, tip: str) -> dict:
 
     A full name cannot be mistaken for a tag. A `reason` says why there is nothing to review.
     """
-    for ref in (f"refs/heads/{target}", f"refs/remotes/{target}"):
-        # `show-ref --verify` takes an exact name, so `main~1` is not a branch.
-        if _git(root, "show-ref", "--verify", "--quiet", ref, allow=(1, 128)).returncode == 0:
-            base = _git(root, "merge-base", ref, tip, allow=(1,)).stdout.strip()
-            if not base:
-                return {"reason": f"the branch {target} has no common commit with the run branch"}
-            return {"target": ref, "review_base": base}
-    return {"reason": f"the target branch {target} does not exist in the repository"}
+    ref = rg.branch_ref(root, target)
+    if ref is None:
+        return {"reason": f"the target branch {target} does not exist in the repository"}
+    base = _git(root, "merge-base", ref, tip, allow=(1,)).stdout.strip()
+    if not base:
+        return {"reason": f"the branch {target} has no common commit with the run branch"}
+    return {"target": ref, "review_base": base}
 
 
 def create(root: Path, item_id: str, run_id: str, run_branch: str) -> dict:
