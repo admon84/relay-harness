@@ -34,6 +34,7 @@ LESSONS_FILE = Path(".relay") / "lessons.md"
 RECORD_FILE = "relay-worktree.json"
 PROTECTED_BRANCHES = ("main", "master")
 RUN_BRANCH_PREFIX = "relay/run-"
+ITEM_BRANCH_PREFIX = "relay/item-"
 CLOSE_MESSAGE = "Record a finished queue item"
 # Only the orchestrator writes these, in the main checkout.
 RECORD_PATHS = (rq.DEFAULT_QUEUE_FILE, ".relay")
@@ -44,6 +45,8 @@ ALLOW_KEY = "allow_uncommitted"
 LISTED_CHANGES = 20
 
 _ITEM_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_ITEM_BRANCH = re.compile(rf"{ITEM_BRANCH_PREFIX}[^/]+/(?P<name>{_ITEM_ID.pattern})")
+_RETRY_SUFFIX = re.compile(r"-\d+$")
 
 
 class WorktreeError(Exception):
@@ -172,7 +175,7 @@ def _require_worktree(root: Path, item_id: str) -> Path:
 def _item_branch(path: Path, item_id: str) -> str:
     """The branch of a worktree. An agent or a stopped rebase can leave another HEAD."""
     branch = _git_line(path, "branch", "--show-current")
-    if not (branch.startswith("relay/item-") and re.search(rf"/{re.escape(item_id)}(-\d+)?$", branch)):
+    if not (branch.startswith(ITEM_BRANCH_PREFIX) and re.search(rf"/{re.escape(item_id)}(-\d+)?$", branch)):
         raise WorktreeError(f"{path} is on `{branch or 'a detached HEAD'}`, not on the branch of item {item_id}")
     return branch
 
@@ -211,7 +214,7 @@ def _exclude_worktrees(root: Path) -> None:
 
 def _free_branch(root: Path, run_id: str, item_id: str) -> str:
     """A retried item gets a new branch, because the old one keeps the earlier try."""
-    base = f"relay/item-{run_id}/{item_id}"
+    base = f"{ITEM_BRANCH_PREFIX}{run_id}/{item_id}"
     taken = set(_git(root, "branch", "--list", f"{base}*", "--format=%(refname:short)").stdout.split())
     candidate, count = base, 1
     while candidate in taken:
@@ -371,14 +374,22 @@ def check(root: Path, run_branch: str | None = None) -> dict:
     return {"outcome": "clean"}
 
 
+def _checkouts(root: Path) -> dict[str, Path]:
+    """The worktree, the main checkout included, of each branch that is checked out."""
+    checkouts: dict[str, Path] = {}
+    path = root
+    for line in _git(root, "worktree", "list", "--porcelain").stdout.splitlines():
+        if line.startswith("worktree "):
+            path = Path(line.removeprefix("worktree "))
+        elif line.startswith("branch "):
+            checkouts[line.removeprefix("branch ").removeprefix(rg.LOCAL_PREFIX)] = path
+    return checkouts
+
+
 def _branch_holder(root: Path, branch: str) -> Path | None:
     """The other worktree that has `branch` checked out, if there is one."""
-    for entry in _git(root, "worktree", "list", "--porcelain").stdout.split("\n\n"):
-        lines = entry.splitlines()
-        path = next((line.removeprefix("worktree ") for line in lines if line.startswith("worktree ")), None)
-        if path and f"branch refs/heads/{branch}" in lines and Path(path).resolve() != root.resolve():
-            return Path(path)
-    return None
+    holder = _checkouts(root).get(branch)
+    return holder if holder and holder.resolve() != root.resolve() else None
 
 
 def _free_run_id(root: Path, wanted: str) -> str:
@@ -627,6 +638,85 @@ def remove(root: Path, item_id: str) -> dict:
     return {"removed": str(path)}
 
 
+def _item_statuses(root: Path) -> dict[str, str]:
+    """The status of each item id that an item folder, the archive, or the queue knows."""
+    items_dir = root / rs.ITEMS_DIR
+    statuses = {folder.name: "unlisted" for folder in items_dir.glob("*") if folder.is_dir()}
+    # The queue comes last, so that it wins over an archived item with the same id.
+    for file in (rq.DEFAULT_ARCHIVE_FILE, Path(rq.DEFAULT_QUEUE_FILE)):
+        items = rq.parse_items(rq.split_lines(rq.read_queue(root / file)))
+        statuses.update({item.id: item.status for item in items if item.id})
+    return statuses
+
+
+def _candidate_ids(branch: str, branches: list[str], known: dict[str, str]) -> list[str]:
+    """The items that an item branch can belong to.
+
+    A final `-<n>` is part of an item id, or it marks a retry in the same run. The
+    retry reading needs the first branch of that run, which `_free_branch` found taken.
+    """
+    match = _ITEM_BRANCH.fullmatch(branch)
+    if not match:
+        return []
+    names = [match["name"]]
+    suffix = _RETRY_SUFFIX.search(branch)
+    if suffix and branch[: suffix.start()] in branches:
+        names.append(match["name"][: -len(suffix[0])])
+    return [name for name in names if name in known]
+
+
+def _unfinished_reason(root: Path, item_id: str, status: str) -> str | None:
+    """Why an item branch of this item can hold work that exists nowhere else, or None."""
+    if status == "unlisted":
+        return f"item {item_id} is not in the queue or the archive"
+    if status != "done":
+        return f"item {item_id} is {status}"
+    commit = rs.read_state(root / rs.ITEMS_DIR / item_id).commit
+    if not commit:
+        return f"item {item_id} has no recorded commit"
+    if all(branch.startswith(ITEM_BRANCH_PREFIX) for branch in rg.branches_containing(root, commit)):
+        return f"commit {commit} of item {item_id} is on no branch outside {ITEM_BRANCH_PREFIX}"
+    return None
+
+
+def _keep_reason(root: Path, ids: list[str], statuses: dict[str, str], holder: Path | None) -> str | None:
+    """Why an item branch must stay, or None if Relay can delete it."""
+    if rq.lock_path(root, rs.RUN_LOCK_FILE).exists():
+        return "a run holds the run lock"
+    if not ids:
+        return "no item has the name of this branch"
+    # A name that ends in a number can fit two items, so each one must allow the delete.
+    for item_id in ids:
+        reason = _unfinished_reason(root, item_id, statuses[item_id])
+        if reason:
+            return reason
+    return f"it is checked out in {holder}" if holder else None
+
+
+def item_branches(root: Path, delete: bool = False) -> dict:
+    """Sort the item branches into the ones that Relay no longer needs and the ones to keep.
+
+    With `delete`, delete the first list. A squash commit takes the item to the run
+    branch, so git sees the item branch as not merged, and only `-D` deletes it.
+    """
+    refs = _git(root, "for-each-ref", "--format=%(refname)", f"{rg.LOCAL_PREFIX}relay/").stdout.splitlines()
+    names = (ref.removeprefix(rg.LOCAL_PREFIX) for ref in refs)
+    branches = [name for name in names if name.startswith(ITEM_BRANCH_PREFIX)]
+    statuses, checkouts = _item_statuses(root), _checkouts(root)
+    result: dict = {"delete": [], "keep": [], "deleted": delete}
+    for branch in branches:
+        ids = _candidate_ids(branch, branches, statuses)
+        reason = _keep_reason(root, ids, statuses, checkouts.get(branch))
+        if reason:
+            result["keep"].append({"branch": branch, "reason": reason})
+        else:
+            result["delete"].append({"branch": branch, "reason": f"item {ids[0]} is done and its commit is kept"})
+    if delete:
+        for entry in result["delete"]:
+            _git(root, "branch", "-q", "-D", entry["branch"])
+    return result
+
+
 def _item_id(value: str) -> str:
     """The id goes into a path and a branch name, so check it at the command line."""
     if not _ITEM_ID.fullmatch(value):
@@ -656,6 +746,9 @@ def build_parser() -> argparse.ArgumentParser:
     add("land", "squash a prepared item into the run branch", run_branch=True)
     add("close", "mark a grouped item done and commit its records", run_branch=True)
     add("remove", "remove the worktree and keep the branch")
+    commands.add_parser("branches", help="list the item branches that Relay no longer needs").add_argument(
+        "--delete", action="store_true", help="delete them"
+    )
     commands.add_parser("check", help="fail if the main checkout has changes").add_argument(
         "--run-branch", help="also fail if the main checkout is on another branch"
     )
@@ -669,6 +762,8 @@ def run(args: argparse.Namespace) -> dict:
     root = args.root.resolve()
     if args.command == "branch":
         return start_branch(root, args.target, date.today())
+    if args.command == "branches":
+        return item_branches(root, args.delete)
     if args.command == "check":
         return check(root, args.run_branch)
     if args.command == "create":
@@ -688,7 +783,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         rq.print_json(run(args))
-    except (WorktreeError, rs.StateError, rq.QueueError) as error:
+    except (WorktreeError, rg.GitError, rs.StateError, rq.QueueError) as error:
         print(f"relay_worktree.py: {error}", file=sys.stderr)
         return 1
     return 0

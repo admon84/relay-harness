@@ -6,7 +6,7 @@ import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -14,6 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import relay_options as ro  # noqa: E402
+import relay_queue as rq  # noqa: E402
 import relay_state as rs  # noqa: E402
 import relay_worktree as wt  # noqa: E402
 
@@ -559,6 +560,110 @@ class CommandLineTests(RepositoryTest):
     def test_rejects_an_id_that_is_a_path(self):
         with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
             wt.main(["remove", "../x"])
+
+
+class ItemBranchTests(RepositoryTest):
+    DONE, RETRIED, BLOCKED, ACTIVE = "done", "retried", "blocked", "active"
+    ARCHIVED, GONE = "archived", "gone"
+
+    def setUp(self):
+        super().setUp()
+        marks = {self.DONE: "x", self.RETRIED: "x", self.BLOCKED: "!", self.ACTIVE: "~", self.GONE: "x"}
+        self.write("QUEUE.md", "".join(f"- [{mark}] T  <!-- id: {item} -->\n" for item, mark in marks.items()))
+        self.write(".relay/queue-archive.md", f"- [x] T  <!-- id: {self.ARCHIVED} -->\n")
+        self.commit("Land the items")
+        landed = self.git("rev-parse", "--short", "HEAD")
+        for item in marks | {self.ARCHIVED: "x"}:
+            self.finish(item, landed)
+        self.finish(self.GONE, self.lost_commit())
+        for item in (self.DONE, self.BLOCKED, self.ACTIVE, self.ARCHIVED, self.GONE):
+            self.git("branch", self.item_branch(item))
+        self.git("branch", self.item_branch(self.RETRIED, run="r0"))
+        self.git("branch", self.item_branch(self.RETRIED) + "-2")
+        self.git("branch", self.item_branch(self.RETRIED))
+
+    def lost_commit(self):
+        """A commit on a run branch that the user deleted."""
+        self.git("switch", "-q", "-c", "relay/run-gone")
+        self.write("gone.txt", "x\n")
+        self.git("add", "gone.txt")
+        self.git("commit", "-q", "-m", "Gone")
+        commit = self.git("rev-parse", "--short", "HEAD")
+        self.git("switch", "-q", RUN_BRANCH)
+        self.git("branch", "-q", "-D", "relay/run-gone")
+        return commit
+
+    def finish(self, item, commit):
+        folder = self.root / rs.ITEMS_DIR / item
+        folder.mkdir(parents=True, exist_ok=True)
+        rs.write_state(folder, rs.ItemState(commit=commit))
+
+    def item_branch(self, item, run="r1"):
+        return f"relay/item-{run}/{item}"
+
+    def branches(self):
+        return set(self.git("branch", "--format=%(refname:short)").splitlines())
+
+    def reasons(self, result, key):
+        return {entry["branch"]: entry["reason"] for entry in result[key]}
+
+    def deletable(self):
+        return {
+            self.item_branch(self.DONE),
+            self.item_branch(self.ARCHIVED),
+            self.item_branch(self.RETRIED),
+            self.item_branch(self.RETRIED) + "-2",
+            self.item_branch(self.RETRIED, run="r0"),
+        }
+
+    def test_sorts_the_branches_and_changes_nothing(self):
+        before = self.branches()
+        result = wt.item_branches(self.root)
+
+        self.assertEqual(set(self.reasons(result, "delete")), self.deletable())
+        keep = self.reasons(result, "keep")
+        self.assertEqual(keep[self.item_branch(self.BLOCKED)], "item blocked is blocked")
+        self.assertEqual(keep[self.item_branch(self.ACTIVE)], "item active is in_progress")
+        self.assertIn("is on no branch outside relay/item-", keep[self.item_branch(self.GONE)])
+        self.assertEqual(self.branches(), before)
+
+    def test_delete_removes_only_the_branches_to_delete(self):
+        before = self.branches()
+        result = wt.item_branches(self.root, delete=True)
+
+        self.assertTrue(result["deleted"])
+        self.assertEqual(self.branches(), before - self.deletable())
+
+    def test_keeps_each_branch_during_a_run(self):
+        rs.acquire_run_lock(rq.lock_path(self.root, rs.RUN_LOCK_FILE), "run", datetime(2026, 12, 9))
+        result = wt.item_branches(self.root, delete=True)
+
+        self.assertEqual(result["delete"], [])
+        self.assertEqual(set(self.reasons(result, "keep").values()), {"a run holds the run lock"})
+
+    def test_keeps_a_branch_that_a_worktree_holds(self):
+        branch = self.item_branch(self.DONE)
+        self.git("worktree", "add", "-q", str(self.root.parent / "held"), branch)
+
+        self.assertIn("checked out", self.reasons(wt.item_branches(self.root), "keep")[branch])
+
+    def test_a_name_that_ends_in_a_number_can_be_an_item_of_its_own(self):
+        # `done-2` is blocked. Its branch also reads as a retry of `done`.
+        self.write("QUEUE.md", f"- [x] A  <!-- id: {self.DONE} -->\n- [!] B  <!-- id: {self.DONE}-2 -->\n")
+        self.git("branch", self.item_branch(self.DONE) + "-2")
+
+        keep = self.reasons(wt.item_branches(self.root), "keep")
+
+        self.assertEqual(keep[self.item_branch(self.DONE) + "-2"], "item done-2 is blocked")
+
+    def test_keeps_a_branch_of_a_name_that_no_item_has(self):
+        self.git("branch", "relay/item-r1/unknown")
+        self.git("branch", "relay/item-stray")
+
+        keep = self.reasons(wt.item_branches(self.root), "keep")
+
+        for branch in ("relay/item-r1/unknown", "relay/item-stray"):
+            self.assertEqual(keep[branch], "no item has the name of this branch")
 
 
 class ProfileTests(RepositoryTest):
