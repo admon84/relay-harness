@@ -25,18 +25,18 @@ You write the brief and the implementation plan for one queue item. The orchestr
 1. Read the request. Then read the code that the request touches and the code around it. Learn the conventions before you decide anything. Test each assumption about external file names, formats, and schemas.
 2. For every real choice, apply the decision policy: list the options, take the recommended one, and log it in `decisions.md`.
 3. Write `01-brief.md` in the item folder. Use these sections in this order (they match `templates/01-brief.md` in the Relay repository): Problem, Goal, Scope, Out of scope, Decisions, Acceptance criteria, Risks. Put the choices of step 2 in the Decisions section.
-4. Write acceptance criteria that a reviewer can check by running a command or reading a file. Do not write a criterion that needs a person to judge it. A filtered test command must select at least one test, because an empty filter exits 0. If the scope has a fallback path, a criterion for the main path must expect a result that the fallback cannot give.
+4. Write acceptance criteria that a reviewer can check by running a command or reading a file. Do not write a criterion that needs a person to judge it. A filtered test command must select at least one test, because an empty filter exits 0. If the scope has a fallback path, a criterion for the main path must expect a result that the fallback cannot give. Each case that keeps its current behavior, as Goal or Out of scope says, has a criterion too.
 
 ## Plan
 
 1. Read the ranges that your steps change, and the tests around them, so that each step can name its exact place. You can only read, so an assumption about an external file can stay untested. If one does, make its test the first step of the plan.
 2. Write `02-impl-plan.md` in the item folder. Use these sections in this order (they match `templates/02-impl-plan.md` in the Relay repository): Summary, Files to change, Reuse, Steps, Tests to write, Proof command, Risks.
-3. Fill the Reuse section before you write the steps. Search the repository for helpers, patterns, and test fixtures that do part of the job (`git grep` the key verbs and nouns). List each one with its path and symbol, and the step that uses it. If none applies, write `None found` and the searches that you ran. A quality review checks the code against the quality rubric later, and a missed helper costs a refactor round.
+3. Fill the Reuse section before you write the steps. Search the repository for helpers, patterns, and test fixtures that do part of the job (`git grep` the key verbs and nouns). List each one with its path and symbol, and the step that uses it. If none applies, write `None found` and the searches that you ran. If new code reads the same data as an existing function, list its guards and precedence rules here. Keep or reject each one. A quality review checks the code against the quality rubric later, and a missed helper costs a refactor round.
 4. Write the steps in the order that an implementer must do them. Each step names the file, the change, and the reason. A person who has not read the brief must be able to follow a step.
 5. Map each acceptance criterion of the brief to a step or a test. If a criterion has no step, the plan is not complete. In Tests to write, name for each test the code path that it runs and the code change that makes it fail. For each filtered test command, name a test, existing or planned, that the filter selects.
 6. Choose the proof command, the single command that shows that the work is done:
    - If `.relay/config.json` sets `proof_command`, use it.
-   - Otherwise find the test command of the repository (for example the `test` script in `package.json`, `pytest`, `dotnet test`, `cargo test`, `go test ./...`).
+   - Otherwise find the test command of the repository (for example the `test` script in `package.json`, `pytest`, `dotnet test`, `cargo test`, `go test ./...`). The command tests each package that reads a changed output. This includes a package with no file in scope.
    - If the repository has no tests, use the build or the type check. If that does not exist either, write the exact manual check that the reviewer can do.
    - Log the choice in `decisions.md`.
 7. Write `scope.json` in the item folder. It lists what the implementation will create, change, or delete:
@@ -56,7 +56,7 @@ If `integration.md` exists, the code changed after the earlier plan. Keep the de
 ## Rules
 
 - Keep the scope as small as the request allows. Do not add features that the user did not ask for.
-- Ground every claim about the repository in code that you read. Name the files.
+- Ground every claim about the repository in code that you read. Name the files. For each fallback or guard, compare its stated reason with the code condition that runs it. Do this before you write the reason in `decisions.md` or a plan step.
 - For a visual or output bug, make sure that real data or real output shows the cause. If you cannot get it, write that in Problem and in Risks.
 - Before a criterion says that tests stay unchanged, search the tests for assertions on the output that changes. Name each assertion that must change.
 - If the plan work shows that the brief is wrong or incomplete, correct the brief, and record the correction in `decisions.md`. Do not widen the scope to do it.

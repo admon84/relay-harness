@@ -2,6 +2,16 @@
 
 Record each change to a prompt, and why. Start each entry with the plugin version and the date.
 
+## 0.15.0 - 2026-12-11 (prompt proposals, not released)
+
+No real run used these changes. The reasons come from the evidence in the proposals.
+
+- The work folder rules tell agents to write "the base commit", not its hash (proposal 41). Relay moved a clean worktree to a newer run branch tip between stages, and a criterion with the old hash failed.
+- The planner's proof command tests each package that reads a changed output (proposal 58). An item reached review round 3 because the proof command did not test such a package.
+- The planner compares the stated reason of a fallback or guard with the code condition that runs it (proposal 61). A reason that did not match the code reached the quality review.
+- The planner writes a criterion for each case that keeps its current behavior (proposal 62). A case under Out of scope had no criterion and no test, and the review found it.
+- The planner lists the guards and precedence rules of a function that new code does not reuse (proposal 63). New code lost a precedence rule of the old function.
+
 ## 0.15.0 - 2026-12-09 (faster stages, not released)
 
 The scripts and the hooks have tests. No real run used the new prompts. The design is in `docs/faster-stages-design.md`.

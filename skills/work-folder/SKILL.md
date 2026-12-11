@@ -10,7 +10,7 @@ Your prompt names these things:
 
 - `Item folder`: the files of your item, in the main checkout.
 - `Work folder`: a git worktree (a second working folder of the repository) that holds the code of your item.
-- `Base commit`: the commit that your item started from.
+- `Base commit`: the commit that your item started from. In criteria, plans, and checks, write "the base commit", not its hash. Relay can move a clean worktree to a newer commit between stages.
 
 You start in the main checkout, not in the work folder.
 
