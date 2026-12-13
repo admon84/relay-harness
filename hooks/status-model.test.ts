@@ -42,13 +42,13 @@ const status = (items: RelayItem[], left = 0, extra: Partial<RelayStatus> = {}):
 const apply = (...events: RunEvent[]): RelayRun | null => events.reduce(reduce, null as RelayRun | null)
 
 const started: RunEvent = { type: 'started', max: null, stopAfter: null, isColorless: false }
-const agent = (isBackground = false, key = 'k1', itemId: string | null = ID): RunEvent => ({
+const agent = (isBackground = false, key = 'k1', itemId: string | null = ID, now = 0): RunEvent => ({
   type: 'agentStarted',
   key,
   agentType: 'relay:reviewer',
   itemId,
   isBackground,
-  now: 0,
+  now,
 })
 const named = (key = 'k1', agentId = 'a1', model = 'opus'): RunEvent => ({ type: 'agentModel', key, model, agentId })
 const agentEnded = (agentId = 'a1'): RunEvent => ({ type: 'agentEnded', agentId })
@@ -427,6 +427,28 @@ describe('layout', () => {
     for (const value of [null, status([item('in_progress')])]) {
       expect(toView(run, value, null, 600_000).rows.map(textOf).some(row => row.startsWith('agent'))).toBe(false)
     }
+  })
+
+  test('an item names how long its agent runs, after 5 minutes', () => {
+    const other = { type: 'agentStarted', key: 'k2', agentType: 'relay:planner', itemId: 'other', isBackground: true, now: 0 } as const
+    const run = apply(started, agent(false, 'k1', ID, 60_000), other)!
+    const value = status([item('in_progress')])
+
+    expect(rowsOf(run, value, 5 * 60_000)[1]).toBe(`item    ####+...  review  ${title}`)
+    expect(rowsOf(run, value, 8 * 60_000)[1]).toBe(`item    ####+...  review \u00b7 7 min  ${title}`)
+    const row = toView(run, value, null, 8 * 60_000).rows[1]!
+    expect(row.find(segment => 'text' in segment && segment.text === ' \u00b7 7 min')).toEqual({ text: ' \u00b7 7 min', isDim: true })
+  })
+
+  test('the header names an agent that works for no item', () => {
+    const scheduler = { type: 'agentStarted', key: 'k1', agentType: 'relay:scheduler', itemId: null, isBackground: false, now: 0 } as const
+    const run = apply(started, scheduler)!
+
+    expect(toView(run, null, null, 0).rows.map(textOf)).toEqual(['Relay   starting \u00b7 scheduler'])
+    expect(rowsOf(run, status([], 3))).toEqual(['Relay   ........  starting \u00b7 scheduler'])
+    expect(rowsOf(apply(started, scheduler, { type: 'agentEnded', key: 'k1' })!, status([], 3))).toEqual([
+      'Relay   ........  starting',
+    ])
   })
 
   test('the pause note says that the active items finish', () => {

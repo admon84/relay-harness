@@ -16,6 +16,8 @@ export const AGENT_PREFIX = 'relay:'
 const BAR_CELLS = 8
 const LABEL_WIDTH = 8
 const GAP = '  ' // between the bar, the words, and the title of a row
+// A stage agent takes about 10 minutes. Before this, the minutes would only add noise.
+const TIME_HINT_MS = 5 * 60_000
 
 export type RunArgs = {
   isDryRun: boolean
@@ -324,9 +326,21 @@ function itemRow(item: RelayItem, rail: readonly TextSegment[], railWidth: numbe
   return labelled('item', { cells: itemBar(item) }, { text: GAP }, ...rail, { text: padding + GAP }, { text: item.title })
 }
 
+/**
+ * How long the oldest agent of an item runs, after 5 minutes. Without it, an agent
+ * at minute 1 and an agent at minute 50 look the same.
+ */
+function timeHint(run: RelayRun, item: RelayItem, now: number): TextSegment[] {
+  const starts = run.agents.filter(agent => agent.itemId === item.id).map(agent => agent.startedAt)
+  const elapsed = starts.length === 0 ? 0 : now - Math.min(...starts)
+  return elapsed < TIME_HINT_MS ? [] : [{ text: `${SEPARATOR}${Math.floor(elapsed / 60_000)} min`, isDim: true }]
+}
+
 /** A row for each item, and for a blocked item the file that says why. */
-function itemRows(run: RelayRun, items: readonly RelayItem[], maxRounds: number): Row[] {
-  const rails = items.map(item => (item.status === 'missing' ? [] : wordRail(run, item, maxRounds)))
+function itemRows(run: RelayRun, items: readonly RelayItem[], maxRounds: number, now: number): Row[] {
+  const rails = items.map(item =>
+    item.status === 'missing' ? [] : [...wordRail(run, item, maxRounds), ...timeHint(run, item, now)],
+  )
   const railWidth = Math.max(0, ...rails.map(widthOf))
 
   return items.flatMap((item, index) => {
@@ -343,13 +357,20 @@ const PHASE_COLORS: Record<RelayRunPhase, TextSegment['color']> = {
   failed: 'error',
 }
 
+/** The agents that work for no item, such as the scheduler. No item row shows them, so the header names them. */
+function itemlessAgents(run: RelayRun): TextSegment[] {
+  return run.agents
+    .filter(agent => agent.itemId === null)
+    .map(agent => ({ text: `${SEPARATOR}${agent.type.slice(AGENT_PREFIX.length)}` }))
+}
+
 /** The state of the queue in a few words. The bar beside it carries the counts. */
 function queueState(run: RelayRun, status: RelayStatus, counts: QueueCounts): TextSegment[] {
   if (run.phase !== 'running') {
     const phase = { text: run.phase, color: PHASE_COLORS[run.phase] }
     return [phase, { text: `${SEPARATOR}${counts.done}/${counts.total} done` }]
   }
-  if (status.items.length === 0) return [{ text: 'starting' }]
+  if (status.items.length === 0) return [{ text: 'starting' }, ...itemlessAgents(run)]
 
   const finished = counts.done + counts.blocked + counts.stopped
   const position =
@@ -362,14 +383,14 @@ function queueState(run: RelayRun, status: RelayStatus, counts: QueueCounts): Te
     ? [{ text: `${SEPARATOR}pauses after ${counts.working > 1 ? 'these items' : 'this item'}`, color: 'warning' }]
     : []
 
-  return [{ text: position }, ...pause]
+  return [{ text: position }, ...itemlessAgents(run), ...pause]
 }
 
 function headerRow(run: RelayRun, status: RelayStatus | null): Row {
   const title: TextSegment = { text: 'Relay'.padEnd(LABEL_WIDTH), isBold: true }
   if (!status) {
     const phase = run.phase === 'running' ? 'starting' : run.phase
-    return [title, { text: phase, color: PHASE_COLORS[run.phase] }]
+    return [title, { text: phase, color: PHASE_COLORS[run.phase] }, ...itemlessAgents(run)]
   }
   const counts = queueCounts(status, run.max)
 
@@ -392,7 +413,7 @@ function adviceRows(phase: RelayRunPhase, status: RelayStatus): Row[] {
   return phase === 'failed' ? [labelled('see', { text: 'the error above' }), ...rows] : rows
 }
 
-function bodyRows(run: RelayRun, status: RelayStatus): Row[] {
+function bodyRows(run: RelayRun, status: RelayStatus, now: number): Row[] {
   const { phase } = run
   const active = activeItems(status)
   const last = status.items.at(-1)
@@ -400,7 +421,7 @@ function bodyRows(run: RelayRun, status: RelayStatus): Row[] {
   const isOver = phase === 'finished' || phase === 'paused'
   const shown = isOver ? [] : active.length > 0 ? active : last ? [last] : []
 
-  return [...itemRows(run, shown, status.max_rounds), ...(phase === 'running' ? [] : adviceRows(phase, status))]
+  return [...itemRows(run, shown, status.max_rounds, now), ...(phase === 'running' ? [] : adviceRows(phase, status))]
 }
 
 /** The rows of the band. `now` is in the milliseconds of `$.clock.now()`. */
@@ -410,7 +431,7 @@ export function toView(
   statusError: string | null,
   now: number,
 ): View {
-  const body = status ? bodyRows(run, status) : []
+  const body = status ? bodyRows(run, status, now) : []
   const error = statusError ? [labelled('error', { text: statusError, color: 'error' })] : []
 
   return { rows: [headerRow(run, status), ...body, ...error], canDismiss: run.phase !== 'running' }
