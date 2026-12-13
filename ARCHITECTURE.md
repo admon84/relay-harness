@@ -83,7 +83,7 @@ Hooks:
 - `write-guard.ts` denies an agent edit outside the folders of that agent.
 - `loop-guard.ts` stops an agent that repeats the same failing call.
 - `session-file.ts` writes the session cost and usage, which a script cannot read.
-- `status-panel.tsx` draws the panel, `status-model.ts` holds its pure logic, and `mark-svg.ts` draws its marks.
+- `status-panel.tsx` draws the panel, and `status-model.ts` holds its pure logic.
 - `alerts.ts` raises a notification for a blocked item and for the end of a run.
 - `types/` declares the values that the panel keeps for a session.
 

@@ -319,22 +319,16 @@ for (const surface of SURFACES) {
       await shows(ui, 'agent   reviewer · sonnet · <1 min')
     })
 
-    test('draws the marks as one image per row, except on the terminal', async ($, on) => {
+    test('draws the marks as text on every surface', async ($, on) => {
       const { clock } = engine(on)
 
       await command($)
       await spawn($)
       await clock.settle()
       const ui = await $.ui.mount(band(surface))
-      const stageMarks = 'done, done, current, waiting, waiting, waiting'
-      const drawing = await ui.find({ type: 'Svg', props: { alt: stageMarks } })
 
-      if (surface === 'terminal') {
-        expect(drawing).toBeUndefined()
-        await shows(ui, '\u25cf\u25cf\u25cf\u25cb\u25cb\u25cb')
-      } else {
-        expect(drawing).toBeDefined()
-      }
+      expect(await ui.find({ type: 'Svg' })).toBeUndefined()
+      await shows(ui, '\u25cf\u25cf\u25cf\u25cb\u25cb\u25cb')
     })
 
     test('draws a rule above the band, on the terminal only', async ($, on) => {

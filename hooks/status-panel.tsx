@@ -7,7 +7,6 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import type { RelayStatus } from '../types'
 import { alertsFor, NO_SNAPSHOT, sendAlerts } from './alerts'
 import type { Snapshot } from './alerts'
-import { marksSvg } from './mark-svg'
 import { writeSession } from './session-file'
 import { AGENT_PREFIX, parseItemId, parseRunArgs, reduce, statusArgs, toView } from './status-model'
 import type { Row, RunEvent } from './status-model'
@@ -222,8 +221,6 @@ export const register: Register = on => {
     )
     const { Box, Button, Text } = $.ui.resolve(e)
     const isTerminal = e.surface === 'terminal'
-    // The terminal has no Svg, and its cells already align the circle characters.
-    const Svg = isTerminal ? null : $.ui.resolve(e).Svg
 
     const line = (segments: Row) => (
       <Text wrap="truncate-end">
@@ -235,29 +232,12 @@ export const register: Register = on => {
       </Text>
     )
 
-    const drawnRow = (row: Row) => {
-      const marks = row.flatMap(segment => segment.mark ?? [])
-      if (!Svg || marks.length === 0) return line(row)
-
-      // The marks of a row are next to each other, so one drawing replaces them all.
-      const start = row.findIndex(segment => segment.mark)
-      return (
-        <Box flexDirection="row" alignItems="center">
-          {line(row.slice(0, start))}
-          <Box width={marks.length}>
-            <Svg source={marksSvg(marks)} alt={marks.join(', ')} />
-          </Box>
-          {line(row.slice(start + marks.length))}
-        </Box>
-      )
-    }
-
     return (
       // The rows align with spaces, which need a monospaced face outside the terminal.
       <Box flexDirection="column" mono>
         {/* In a terminal the band touches the chat output. Other surfaces set it apart themselves. */}
         {isTerminal && <Text dimColor>{RULE_CELL.repeat(e.props.bodyColumns)}</Text>}
-        {rows.map(drawnRow)}
+        {rows.map(line)}
         {canDismiss && (
           // Lines the button up with the values, past the label column.
           <Box paddingLeft={8}>

@@ -38,7 +38,6 @@ export type Mark = 'done' | 'current' | 'failed' | 'waiting'
 
 export type Segment = {
   text: string
-  mark?: Mark // set on a circle, so that a surface can draw it in place of the text
   color?: 'success' | 'error' | 'warning'
   isDim?: boolean
   isBold?: boolean
@@ -212,10 +211,10 @@ const FILLED = '\u25cf'
 const HOLLOW = '\u25cb'
 
 const MARKS: Record<Mark, Segment> = {
-  done: { mark: 'done', text: FILLED, color: 'success' },
-  current: { mark: 'current', text: FILLED, color: 'warning' },
-  failed: { mark: 'failed', text: FILLED, color: 'error' },
-  waiting: { mark: 'waiting', text: HOLLOW, isDim: true },
+  done: { text: FILLED, color: 'success' },
+  current: { text: FILLED, color: 'warning' },
+  failed: { text: FILLED, color: 'error' },
+  waiting: { text: HOLLOW, isDim: true },
 }
 const SEPARATOR = ' \u00b7 '
 
