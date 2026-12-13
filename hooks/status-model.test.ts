@@ -363,7 +363,7 @@ describe('layout', () => {
   test('every value starts in the same column', () => {
     expect(rowsOf(running, status([item('in_progress')], 2), 240_000)).toEqual([
       'Relay   +++.....  task 1/3',
-      `item    ####+...  review  ${title}`,
+      ` \u2514\u2500     ####+...  review  ${title}`,
     ])
   })
 
@@ -377,13 +377,13 @@ describe('layout', () => {
 
   test('a fix round names the round', () => {
     const idle = apply(started, agent(), named(), agentEnded())!
-    expect(rowsOf(idle, status([fixing]))[1]).toBe(`item    ####+...  fix 1/2 \u203a test guide  ${title}`)
+    expect(rowsOf(idle, status([fixing]))[1]).toBe(` \u2514\u2500     ####+...  fix 1/2 \u203a test guide  ${title}`)
   })
 
   test('a failed agent blocks at the first skipped stage, and the band names the file that says why', () => {
     const blocked = item('blocked', { stages: [stage('impl', 'done'), stage('review', 'skipped')] })
     expect(rowsOf(running, status([blocked])).slice(1)).toEqual([
-      `item    ####!...  blocked at review  ${title}`,
+      ` \u2514\u2500     ####!...  blocked at review  ${title}`,
       `see     .relay/items/${ID}/blocked.md`,
     ])
   })
@@ -411,8 +411,8 @@ describe('layout', () => {
 
     expect(rowsOf(run, status([item('in_progress'), second], 1), 120_000)).toEqual([
       'Relay   ++++++..  2 working \u00b7 0/3 done',
-      `item    ####+...  review  ${title}`,
-      'item    +.......  plan    Fix the export button',
+      ` \u251c\u2500     ####+...  review  ${title}`,
+      ' \u2514\u2500     +.......  plan    Fix the export button',
     ])
   })
 
@@ -420,7 +420,7 @@ describe('layout', () => {
     // Between items, the band shows the item that ended last.
     const missing = item('missing', { next: null, stages: [] })
     expect(rowsOf(running, status([item('done', { id: 'first' }), missing])).slice(1)).toEqual([
-      `item              ${ID} is no longer in QUEUE.md`,
+      ` \u2514\u2500               ${ID} is no longer in QUEUE.md`,
     ])
   })
 
@@ -436,8 +436,8 @@ describe('layout', () => {
     const run = apply(started, agent(false, 'k1', ID, 60_000), other)!
     const value = status([item('in_progress')])
 
-    expect(rowsOf(run, value, 5 * 60_000)[1]).toBe(`item    ####+...  review  ${title}`)
-    expect(rowsOf(run, value, 8 * 60_000)[1]).toBe(`item    ####+...  review \u00b7 7 min  ${title}`)
+    expect(rowsOf(run, value, 5 * 60_000)[1]).toBe(` \u2514\u2500     ####+...  review  ${title}`)
+    expect(rowsOf(run, value, 8 * 60_000)[1]).toBe(` \u2514\u2500     ####+...  review \u00b7 7 min  ${title}`)
     const row = toView(run, value, null, 8 * 60_000).rows[1]!
     expect(row.find(segment => 'text' in segment && segment.text === ' \u00b7 7 min')).toEqual({ text: ' \u00b7 7 min', isDim: true })
   })
@@ -458,7 +458,7 @@ describe('layout', () => {
 
   test('an interrupted run gives the head the stopped state', () => {
     const interrupted = apply(started, agent(), ended('aborted'))!
-    expect(rowsOf(interrupted, status([item('in_progress')]))[1]).toBe(`item    ####x...  stopped during review  ${title}`)
+    expect(rowsOf(interrupted, status([item('in_progress')]))[1]).toBe(` \u2514\u2500     ####x...  stopped during review  ${title}`)
   })
 
   test('the head is live while an agent of its item runs', () => {

@@ -8,6 +8,7 @@ This change has no prompt change. The hook tests cover it, and no real run showe
 
 - The status band draws a flat bar of 8 cells for each item, with the word rail and the title on the same row. The circles differed in size, and the rows did not line up.
 - The header bar gives each item of the run an equal share of 8 cells.
+- The item rows hang under the header as tree branches, `├─` and `└─`. A label `item` on each row told nothing.
 - A fix round and the review that it answers do not count toward a bar, so a bar never moves back.
 - The agent row and the SVG of the marks are gone. A probe showed that the image caused the different sizes.
 - A terminal draws left cells as `-`, because its dim tone was too close to the normal tone. A terminal with no color also draws a blocked cell as `!`.

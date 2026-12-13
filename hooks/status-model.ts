@@ -324,13 +324,17 @@ export function wordRail(run: RelayRun, item: RelayItem, maxRounds: number): Tex
   ]
 }
 
+// The item rows hang under the header like a tree, so the label column shows where each row belongs.
+const BRANCH = ' \u251c\u2500'
+const LAST_BRANCH = ' \u2514\u2500'
+
 const widthOf = (segments: readonly TextSegment[]) => segments.reduce((width, segment) => width + segment.text.length, 0)
 
 /** One item on one row. The rails are padded to `railWidth`, so that the titles of all rows start in one column. */
-function itemRow(run: RelayRun, item: RelayItem, rail: readonly TextSegment[], railWidth: number): Row {
+function itemRow(run: RelayRun, item: RelayItem, branch: string, rail: readonly TextSegment[], railWidth: number): Row {
   // A missing item has no stages. Its text starts in the rail column, as the rails of the other rows do.
   if (item.status === 'missing') {
-    return labelled('item', { text: `${' '.repeat(BAR_CELLS)}${GAP}${item.id} is no longer in QUEUE.md` })
+    return labelled(branch, { text: `${' '.repeat(BAR_CELLS)}${GAP}${item.id} is no longer in QUEUE.md` })
   }
   const padding = ' '.repeat(railWidth - widthOf(rail))
   // Any agent of the item counts, not only the agent of the current stage: the stages come from a
@@ -338,7 +342,7 @@ function itemRow(run: RelayRun, item: RelayItem, rail: readonly TextSegment[], r
   const isWorkedOn = run.agents.some(agent => agent.itemId === item.id)
   const activity: HeadActivity = run.phase !== 'running' ? 'stopped' : isWorkedOn ? 'live' : 'steady'
 
-  return labelled('item', { cells: itemBar(item, activity) }, { text: GAP }, ...rail, { text: padding + GAP }, { text: item.title })
+  return labelled(branch, { cells: itemBar(item, activity) }, { text: GAP }, ...rail, { text: padding + GAP }, { text: item.title })
 }
 
 /**
@@ -359,7 +363,8 @@ function itemRows(run: RelayRun, items: readonly RelayItem[], maxRounds: number,
   const railWidth = Math.max(0, ...rails.map(widthOf))
 
   return items.flatMap((item, index) => {
-    const row = itemRow(run, item, rails[index]!, railWidth)
+    const branch = index === items.length - 1 ? LAST_BRANCH : BRANCH
+    const row = itemRow(run, item, branch, rails[index]!, railWidth)
     return isBlocked(item) ? [row, labelled('see', { text: `.relay/items/${item.id}/blocked.md` })] : [row]
   })
 }

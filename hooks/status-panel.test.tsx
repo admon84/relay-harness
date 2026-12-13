@@ -334,7 +334,7 @@ for (const surface of SURFACES) {
       const left = surface === 'terminal' ? '-' : '\u25ac'
 
       expect(await ui.find({ type: 'Svg' })).toBeUndefined()
-      await shows(ui, `item    ${'\u25ac'.repeat(4)}${left.repeat(4)}  review`)
+      await shows(ui, ` \u2514\u2500     ${'\u25ac'.repeat(4)}${left.repeat(4)}  review`)
     })
 
     test('each cell state has its tone', async ($, on) => {
@@ -408,7 +408,7 @@ for (const surface of SURFACES) {
       // Desktop keeps its tones, because the colorless flag comes from the terminal.
       const bar = surface === 'terminal' ? `${'\u25ac'.repeat(4)}!---` : '\u25ac'.repeat(8)
 
-      await shows(ui, `item    ${bar}  blocked at review`)
+      await shows(ui, ` \u2514\u2500     ${bar}  blocked at review`)
     })
 
     test('draws a rule above the band, on the terminal only', async ($, on) => {
@@ -421,7 +421,8 @@ for (const surface of SURFACES) {
       if (surface === 'terminal') {
         await shows(ui, '─'.repeat(band(surface).props.bodyColumns))
       } else {
-        expect(await ui.find({ type: 'Text', text: /─/ })).toBeUndefined()
+        // A tree branch of an item row has one such cell. A rule has a row of them.
+        expect(await ui.find({ type: 'Text', text: /\u2500\u2500/ })).toBeUndefined()
       }
     })
 

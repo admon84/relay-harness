@@ -346,12 +346,12 @@ A panel above the prompt shows the progress of `/relay:run`. The labels are dim,
 
 ```
 Relay   ▬▬▬▬----  task 2/5
-item    ▬▬▬▬----  review › quality › test guide  Add retry backoff to the fetch client
+ └─     ▬▬▬▬----  review › quality › test guide  Add retry backoff to the fetch client
 ```
 
 The first row has a bar of 8 cells for the run, then the state of the queue. Each item of the run gets an equal share of the cells. If a run has more than 8 items, one cell stands for several items, and it shows the state that needs the most attention.
 
-Each active item has one row: a bar of 8 cells, the word rail, and the title. The bar fills with the share of the stages that are done. A fix round does not move the bar. The word rail names the current stage in bold blue, then the next two stages, dim. A round shows as `fix 1/2`. A blocked item shows `blocked at <stage>` in red, and a done item shows `done` in green.
+Each active item has one row under the first row, with a tree branch in place of a label: a bar of 8 cells, the word rail, and the title. The bar fills with the share of the stages that are done. A fix round does not move the bar. The word rail names the current stage in bold blue, then the next two stages, dim. A round shows as `fix 1/2`. A blocked item shows `blocked at <stage>` in red, and a done item shows `done` in green.
 
 Every cell has the same glyph. Only the tone changes:
 
