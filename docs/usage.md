@@ -362,6 +362,8 @@ Every cell has the same glyph. Only the tone changes:
 | Blocked | `▬` in red | Blocked item |
 | Left | `▬` dim in Desktop, `-` dim in a terminal | Not done yet, or stopped with `--stop-after` |
 
+While an agent works on an item, the head pulses between two yellows, one step each second. Between two stages the head is steady.
+
 In a terminal with no color, from `NO_COLOR` or `--no-color`, a blocked cell is `!`. The head then looks like a done cell, and the word rail still names the stage.
 
 After an agent works on an item for 5 minutes, the rail shows its time, for example `· 7 min`. An agent that works for no item, such as the scheduler, shows in the first row, for example `starting · scheduler`.

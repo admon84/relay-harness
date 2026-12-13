@@ -139,6 +139,13 @@ const band = (surface: (typeof SURFACES)[number]) =>
     },
   }) as const
 
+/** The tone of the item head: the one flat bar cell of the item row that has a color. */
+const headTone = async (ui: Mounted<(typeof SURFACES)[number], 'AbovePrompt'>) => {
+  const texts = await ui.findAll({ type: 'Text' })
+  const heads = texts.filter(each => each.text === '\u25ac' && each.props.color !== undefined)
+  return heads.at(-1)?.props.color
+}
+
 const shows = async (ui: Mounted<(typeof SURFACES)[number], 'AbovePrompt'>, text: string | RegExp) =>
   expect(await ui.find({ type: 'Text', text }), String(text)).toBeDefined()
 
@@ -342,6 +349,50 @@ for (const surface of SURFACES) {
 
       expect(texts.find(each => each.text === '\u25ac' && each.props.color === 'warning')).toBeDefined()
       expect(texts.find(each => each.text === left && each.props.dimColor === true)).toBeDefined()
+    })
+
+    test('the head pulses each second while an agent works', async ($, on) => {
+      const { clock } = engine(on)
+
+      await command($)
+      await spawn($)
+      await clock.settle()
+      const ui = await $.ui.mount(band(surface))
+
+      expect(await headTone(ui)).toBe('warning')
+      await clock.advance(1000)
+      expect(await headTone(ui)).toBe('claude')
+      await clock.advance(1000)
+      expect(await headTone(ui)).toBe('warning')
+    })
+
+    test('the pulse reads no status', async ($, on) => {
+      const { clock, world } = engine(on)
+
+      await command($)
+      await spawn($)
+      await clock.settle()
+      const calls = world.calls.length
+      await clock.advance(4000)
+
+      expect(world.calls).toHaveLength(calls)
+    })
+
+    test('the head is steady after the agent reports', async ($, on) => {
+      const { clock } = engine(on)
+
+      await command($)
+      await spawn($)
+      await clock.settle()
+      const ui = await $.ui.mount(band(surface))
+      await report($)
+      await clock.settle()
+
+      const tone = await headTone(ui)
+      await clock.advance(1000)
+      expect(await headTone(ui)).toBe(tone)
+      await clock.advance(1000)
+      expect(await headTone(ui)).toBe(tone)
     })
 
     test('a colorless terminal draws a blocked cell as !', async ($, on) => {

@@ -451,6 +451,32 @@ describe('layout', () => {
     ])
   })
 
+  const liveCells = (run: RelayRun, value: RelayStatus) =>
+    toView(run, value, null, 0).rows.map(row => row.flatMap(segment => ('cells' in segment ? segment.cells : [])).filter(cell => cell.isLive))
+
+  test('the head is live while an agent of its item runs', () => {
+    const [header, row] = liveCells(running, status([item('in_progress')]))
+    expect(header).toEqual([])
+    expect(row).toEqual([{ state: 'head', isLive: true }])
+  })
+
+  test('the head is steady between stages, and after the run', () => {
+    const between = apply(started, agent(), named(), agentEnded())!
+    const other = apply(started, agent(false, 'k1', 'other'))!
+    const interrupted = apply(started, agent(), ended('aborted'))!
+    for (const run of [between, other, interrupted]) {
+      expect(liveCells(run, status([item('in_progress')])).flat()).toEqual([])
+    }
+  })
+
+  test('header cells are never live', () => {
+    const second = item('in_progress', { id: 'second' })
+    const run = apply(started, agent(true, 'k1'), agent(true, 'k2', 'second'))!
+    const [header, ...rows] = liveCells(run, status([item('in_progress'), second], 1))
+    expect(header).toEqual([])
+    expect(rows.flat()).toHaveLength(2)
+  })
+
   test('the pause note says that the active items finish', () => {
     const second = item('in_progress', { id: 'second' })
     const run = apply(started, agent(true, 'k1'), named('k1'))!

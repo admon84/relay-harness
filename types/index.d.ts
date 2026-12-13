@@ -55,6 +55,7 @@ declare module 'claude-code' {
       run: RelayRun | null
       status: RelayStatus | null // the last status output, parsed
       statusError: string | null
+      pulse: number // 0 or 1; a timer flips it each second while a live head pulses
     }
   }
 }

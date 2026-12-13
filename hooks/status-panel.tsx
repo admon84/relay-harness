@@ -12,6 +12,7 @@ import { AGENT_PREFIX, parseItemId, parseRunArgs, reduce, statusArgs, toView } f
 import type { Cell, CellState, Row, RunEvent } from './status-model'
 
 const POLL_MS = 5000
+const PULSE_MS = 1000
 const STATUS_TIMEOUT_MS = 10_000
 // The same candidates, in the same order, as bin/relay-script.
 const PYTHON_COMMANDS = ['python3', 'python']
@@ -29,6 +30,8 @@ const CELL_LOOKS: Record<CellState, CellLook> = {
 }
 // In the default terminal themes the dim tone is too close to the normal one, and a bar
 // with dim left cells looks full. A dash gives the left cells a shape of their own.
+// A live head alternates between these tones, indexed by relay.pulse. The theme has one yellow key.
+const LIVE_TONES: readonly [Color, Color] = ['warning', 'claude']
 const TERMINAL_LOOKS: Record<CellState, CellLook> = { ...CELL_LOOKS, left: { glyph: '-', isDim: true } }
 // With no color, tone tells nothing, so each state that the person must see has its own glyph.
 // The head looks like a done cell, and the word rail still names the stage.
@@ -39,13 +42,15 @@ const COLORLESS_LOOKS: Record<CellState, CellLook> = {
   left: { glyph: '-' },
 }
 
-/** Next cells with the same state, as one run each, so that a bar is a few elements at most. */
-function cellRuns(cells: readonly Cell[]): { state: CellState; count: number }[] {
-  const runs: { state: CellState; count: number }[] = []
-  for (const { state } of cells) {
+type CellRun = { state: CellState; isLive: boolean; count: number }
+
+/** Next cells with the same look, as one run each, so that a bar is a few elements at most. */
+function cellRuns(cells: readonly Cell[]): CellRun[] {
+  const runs: CellRun[] = []
+  for (const { state, isLive = false } of cells) {
     const last = runs.at(-1)
-    if (last?.state === state) last.count++
-    else runs.push({ state, count: 1 })
+    if (last?.state === state && last.isLive === isLive) last.count++
+    else runs.push({ state, isLive, count: 1 })
   }
   return runs
 }
@@ -53,9 +58,12 @@ function cellRuns(cells: readonly Cell[]): { state: CellState; count: number }[]
 const runAtom = atom({ plugin: 'relay', key: 'run' } as const, null)
 const statusAtom = atom({ plugin: 'relay', key: 'status' } as const, null)
 const errorAtom = atom({ plugin: 'relay', key: 'statusError' } as const, null)
+const pulseAtom = atom({ plugin: 'relay', key: 'pulse' } as const, 0)
 
-// A reload starts these over. The engine stops the old timer, and session.start starts a new one.
+// A reload starts these over. The engine stops the old timers, and session.start starts new ones.
 let timer: Timer | null = null
+// Flips relay.pulse, which the band reads, so each flip draws the band again. It reads no status.
+let pulseTimer: Timer | null = null
 let refreshing: Promise<void> | null = null
 let isStale = false
 let python: string | null = null
@@ -144,19 +152,32 @@ function refresh($: EngineInterface): Promise<void> {
   return refreshing
 }
 
-/** The timer runs exactly while a run is active. */
+/**
+ * The poll timer runs exactly while a run is active. The pulse timer runs exactly while an
+ * agent works on an item, because only then has the band a live head. Call it after each
+ * change of the phase or of the agents.
+ */
 async function syncTimer($: EngineInterface) {
   const run = await read($, runAtom)
+  const isRunning = run?.phase === 'running'
+  const hasLiveHead = isRunning && run.agents.some(agent => agent.itemId !== null)
 
-  if (run?.phase !== 'running') {
+  if (!isRunning) {
     timer?.cancel()
     timer = null
-    return
+  } else {
+    timer ??= $.clock.every(POLL_MS, () => {
+      void refresh($)
+      void writeSession($)
+    })
   }
-  timer ??= $.clock.every(POLL_MS, () => {
-    void refresh($)
-    void writeSession($)
-  })
+
+  if (!hasLiveHead) {
+    pulseTimer?.cancel()
+    pulseTimer = null
+  } else {
+    pulseTimer ??= $.clock.every(PULSE_MS, () => update($, pulseAtom, pulse => 1 - pulse))
+  }
 }
 
 export const register: Register = on => {
@@ -204,6 +225,7 @@ export const register: Register = on => {
         ? { type: 'agentModel', key, model: result.model, agentId: result.agentId ?? '' }
         : { type: 'agentEnded', key },
     )
+    await syncTimer($)
     void refresh($)
 
     return result
@@ -212,6 +234,7 @@ export const register: Register = on => {
   on('agent.report', async ($, e, next) => {
     if (e.subagentType.startsWith(AGENT_PREFIX)) {
       await dispatch($, { type: 'agentEnded', agentId: e.agentId })
+      await syncTimer($)
       void refresh($)
     }
 
@@ -256,13 +279,14 @@ export const register: Register = on => {
     const isTerminal = e.surface === 'terminal'
 
     const looks = !isTerminal ? CELL_LOOKS : run.isColorless ? COLORLESS_LOOKS : TERMINAL_LOOKS
+    const liveTone = LIVE_TONES[await read($, pulseAtom)]
 
     const line = (segments: Row) => (
       <Text wrap="truncate-end">
         {segments.map(segment =>
           'cells' in segment ? (
-            cellRuns(segment.cells).map(({ state, count }) => (
-              <Text color={looks[state].color} dimColor={looks[state].isDim}>
+            cellRuns(segment.cells).map(({ state, isLive, count }) => (
+              <Text color={isLive ? liveTone : looks[state].color} dimColor={looks[state].isDim}>
                 {looks[state].glyph.repeat(count)}
               </Text>
             ))

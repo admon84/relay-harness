@@ -288,7 +288,7 @@ Results, from the probe on the branch `probe/flat-bar`, 2026-12-13:
 
 - X1: the circles as text kept one size in Desktop. The image was the cause, and 0.16.0 removed it.
 - X2: `▬` drew at one height in each font. The dim tone was too close to the normal tone in a terminal, so a terminal draws left cells as `-`. The second yellow of the pulse is `claude`.
-- X4: not run yet.
+- X4: a 1-second timer showed no flicker, no cursor jump, and no typing lag. 0.16.0 has the pulse.
 
 ## Suggested next step
 

@@ -36,7 +36,7 @@ export type RunEvent =
   | { type: 'dismissed' }
 
 export type CellState = 'done' | 'head' | 'blocked' | 'left'
-export type Cell = { state: CellState }
+export type Cell = { state: CellState; isLive?: boolean } // a live head pulses while an agent works on its item
 
 export type TextSegment = {
   text: string
@@ -255,11 +255,11 @@ function blockedAt(item: RelayItem): number {
  * Done cells, then the head, then the cells that are left. A bar that is not
  * finished keeps a cell for its head, so it never looks full before the end.
  */
-function progressCells(done: number, total: number, head: 'head' | 'blocked' | null): Cell[] {
+function progressCells(done: number, total: number, head: Cell | null): Cell[] {
   if (head === null) return cellsOf('done', BAR_CELLS)
   const share = total === 0 ? 0 : done / total
   const filled = Math.min(BAR_CELLS - 1, Math.round(share * BAR_CELLS))
-  return [...cellsOf('done', filled), { state: head }, ...cellsOf('left', BAR_CELLS - filled - 1)]
+  return [...cellsOf('done', filled), head, ...cellsOf('left', BAR_CELLS - filled - 1)]
 }
 
 /**
@@ -271,14 +271,18 @@ function progressStages(stages: readonly RelayStageEntry[]): RelayStageEntry[] {
   return stages.filter((entry, index) => entry.round === undefined && stages[index + 1]?.round === undefined)
 }
 
-/** The 8 cells of one item, from its stages. */
-export function itemBar(item: RelayItem): Cell[] {
+/** The 8 cells of one item, from its stages. `isLive` is true while an agent works on the item. */
+export function itemBar(item: RelayItem, isLive = false): Cell[] {
   if (item.stages.length === 0) return cellsOf('left', BAR_CELLS)
 
   const counted = progressStages(item.stages)
   const done = counted.filter(entry => entry.state === 'done').length
   const isFinished = !isBlocked(item) && !item.stages.some(entry => entry.state === 'next')
-  const head = isFinished ? null : isBlocked(item) ? 'blocked' : 'head'
+  const head: Cell | null = isFinished
+    ? null
+    : isBlocked(item)
+      ? { state: 'blocked' }
+      : { state: 'head', ...(isLive && { isLive }) }
 
   return progressCells(done, counted.length, head)
 }
@@ -316,14 +320,17 @@ export function wordRail(run: RelayRun, item: RelayItem, maxRounds: number): Tex
 const widthOf = (segments: readonly TextSegment[]) => segments.reduce((width, segment) => width + segment.text.length, 0)
 
 /** One item on one row. The rails are padded to `railWidth`, so that the titles of all rows start in one column. */
-function itemRow(item: RelayItem, rail: readonly TextSegment[], railWidth: number): Row {
+function itemRow(run: RelayRun, item: RelayItem, rail: readonly TextSegment[], railWidth: number): Row {
   // A missing item has no stages. Its text starts in the rail column, as the rails of the other rows do.
   if (item.status === 'missing') {
     return labelled('item', { text: `${' '.repeat(BAR_CELLS)}${GAP}${item.id} is no longer in QUEUE.md` })
   }
   const padding = ' '.repeat(railWidth - widthOf(rail))
+  // Any agent of the item counts, not only the agent of the current stage: the stages come from a
+  // status read that can lag 5 seconds behind the agent events.
+  const isLive = run.phase === 'running' && run.agents.some(agent => agent.itemId === item.id)
 
-  return labelled('item', { cells: itemBar(item) }, { text: GAP }, ...rail, { text: padding + GAP }, { text: item.title })
+  return labelled('item', { cells: itemBar(item, isLive) }, { text: GAP }, ...rail, { text: padding + GAP }, { text: item.title })
 }
 
 /**
@@ -344,7 +351,7 @@ function itemRows(run: RelayRun, items: readonly RelayItem[], maxRounds: number,
   const railWidth = Math.max(0, ...rails.map(widthOf))
 
   return items.flatMap((item, index) => {
-    const row = itemRow(item, rails[index]!, railWidth)
+    const row = itemRow(run, item, rails[index]!, railWidth)
     return isBlocked(item) ? [row, labelled('see', { text: `.relay/items/${item.id}/blocked.md` })] : [row]
   })
 }
