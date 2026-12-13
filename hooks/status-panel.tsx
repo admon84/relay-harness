@@ -2,20 +2,45 @@
 // hook passes its event on unchanged, and the one process it starts, `relay_state.py status`, only reads.
 
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, Timer } from 'claude-code'
+import type { Color, EngineInterface, Register, Timer } from 'claude-code'
 
 import type { RelayStatus } from '../types'
 import { alertsFor, NO_SNAPSHOT, sendAlerts } from './alerts'
 import type { Snapshot } from './alerts'
 import { writeSession } from './session-file'
 import { AGENT_PREFIX, parseItemId, parseRunArgs, reduce, statusArgs, toView } from './status-model'
-import type { Row, RunEvent } from './status-model'
+import type { Cell, CellState, Row, RunEvent } from './status-model'
 
 const POLL_MS = 5000
 const STATUS_TIMEOUT_MS = 10_000
 // The same candidates, in the same order, as bin/relay-script.
 const PYTHON_COMMANDS = ['python3', 'python']
-const RULE_CELL = '─'
+const RULE_CELL = '\u2500'
+// One glyph in every cell, so that all cells share one size and one baseline. It is in WGL4.
+const FLAT_BAR = '\u25ac'
+
+type CellLook = { glyph: string; color?: Color; isDim?: boolean }
+
+const CELL_LOOKS: Record<CellState, CellLook> = {
+  done: { glyph: FLAT_BAR },
+  head: { glyph: FLAT_BAR, color: 'warning' },
+  blocked: { glyph: FLAT_BAR, color: 'error' },
+  left: { glyph: FLAT_BAR, isDim: true },
+}
+// In the default terminal themes the dim tone is too close to the normal one, and a bar
+// with dim left cells looks full. A dash gives the left cells a shape of their own.
+const TERMINAL_LOOKS: Record<CellState, CellLook> = { ...CELL_LOOKS, left: { glyph: '-', isDim: true } }
+
+/** Next cells with the same state, as one run each, so that a bar is a few elements at most. */
+function cellRuns(cells: readonly Cell[]): { state: CellState; count: number }[] {
+  const runs: { state: CellState; count: number }[] = []
+  for (const { state } of cells) {
+    const last = runs.at(-1)
+    if (last?.state === state) last.count++
+    else runs.push({ state, count: 1 })
+  }
+  return runs
+}
 
 const runAtom = atom({ plugin: 'relay', key: 'run' } as const, null)
 const statusAtom = atom({ plugin: 'relay', key: 'status' } as const, null)
@@ -222,13 +247,23 @@ export const register: Register = on => {
     const { Box, Button, Text } = $.ui.resolve(e)
     const isTerminal = e.surface === 'terminal'
 
+    const looks = isTerminal ? TERMINAL_LOOKS : CELL_LOOKS
+
     const line = (segments: Row) => (
       <Text wrap="truncate-end">
-        {segments.map(segment => (
-          <Text color={segment.color} dimColor={segment.isDim} bold={segment.isBold}>
-            {segment.text}
-          </Text>
-        ))}
+        {segments.map(segment =>
+          'cells' in segment ? (
+            cellRuns(segment.cells).map(({ state, count }) => (
+              <Text color={looks[state].color} dimColor={looks[state].isDim}>
+                {looks[state].glyph.repeat(count)}
+              </Text>
+            ))
+          ) : (
+            <Text color={segment.color} dimColor={segment.isDim} bold={segment.isBold}>
+              {segment.text}
+            </Text>
+          ),
+        )}
       </Text>
     )
 

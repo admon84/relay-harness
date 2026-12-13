@@ -6,13 +6,12 @@ import {
   parseItemId,
   parseRunArgs,
   queueBar,
-  queueCells,
   queueCounts,
   reduce,
   toView,
   wordRail,
 } from './status-model'
-import type { Cell, CellState, QueueCounts, Row, RunEvent } from './status-model'
+import type { Cell, CellState, QueueCounts, Row, RunEvent, Segment } from './status-model'
 
 const ID = '2026-12-06-retry-backoff'
 
@@ -60,10 +59,10 @@ const ended = (reason: 'answer' | 'aborted' | 'refusal' | 'error', left = 0): Ru
   left,
 })
 
-const textOf = (row: Row) => row.map(segment => segment.text).join('')
-
+// A bar shows as the key of the mockups in docs/status-flat-bar-plan.md, so that a row reads like the design.
 const KEYS: Record<CellState, string> = { done: '#', head: '+', blocked: '!', left: '.' }
 const barOf = (cells: readonly Cell[]) => cells.map(cell => KEYS[cell.state]).join('')
+const textOf = (row: Row) => row.map(segment => ('cells' in segment ? barOf(segment.cells) : segment.text)).join('')
 
 describe('parsing', () => {
   test('the item id comes from a Windows, POSIX, or trailing-slash folder', () => {
@@ -164,26 +163,18 @@ describe('queue counts', () => {
   test('ended items split by outcome, and the current one counts once', () => {
     const counts = queueCounts(status([...earlier, item('in_progress')], 1), null)
     expect(counts).toEqual({ done: 1, blocked: 1, stopped: 1, working: 1, left: 1, total: 5 })
-    expect(textOf(queueBar(counts))).toBe('\u25cf\u25cf\u25cb\u25cf\u25cb')
-    expect(queueBar(counts).map(cell => cell.color)).toEqual(['success', 'error', undefined, 'warning', undefined])
+    expect(barOf(queueBar(counts))).toBe('##!!.++.')
   })
 
   test('items that work at the same time count as working', () => {
     const second = item('in_progress', { id: 'second' })
     const counts = queueCounts(status([item('done'), item('in_progress'), second], 1), null)
     expect(counts).toEqual({ done: 1, blocked: 0, stopped: 0, working: 2, left: 1, total: 4 })
-    expect(textOf(queueBar(counts))).toBe('\u25cf\u25cf\u25cf\u25cb')
+    expect(barOf(queueBar(counts))).toBe('##++++..')
   })
 
   test('--max caps the total', () => {
     expect(queueCounts(status([item('done'), item('in_progress')], 7), 3)).toMatchObject({ left: 1, total: 3 })
-  })
-
-  test('a long queue is scaled to 20 cells and keeps the marks that matter', () => {
-    const counts = queueCounts(status([item('blocked'), item('in_progress')], 58), null)
-    const bar = textOf(queueBar(counts))
-    expect(bar).toHaveLength(20)
-    expect(queueBar(counts)[0]?.color).toBe('warning')
   })
 })
 
@@ -266,25 +257,25 @@ describe('item bar', () => {
   })
 })
 
-describe('queue cells', () => {
+describe('queue bar', () => {
   const counts = (extra: Partial<QueueCounts>): QueueCounts => {
     const value = { done: 0, blocked: 0, stopped: 0, working: 0, left: 0, ...extra }
     return { ...value, total: value.done + value.blocked + value.stopped + value.working + value.left }
   }
 
   test('the header gives each item an equal share', () => {
-    expect(barOf(queueCells(counts({ working: 1, left: 2 })))).toBe('+++.....')
-    expect(barOf(queueCells(counts({ working: 2, left: 1 })))).toBe('++++++..')
-    expect(barOf(queueCells(counts({ done: 1, working: 2, left: 1 })))).toBe('##++++..')
-    expect(barOf(queueCells(counts({ done: 1, blocked: 1, stopped: 1, working: 1, left: 1 })))).toBe('##!!.++.')
+    expect(barOf(queueBar(counts({ working: 1, left: 2 })))).toBe('+++.....')
+    expect(barOf(queueBar(counts({ working: 2, left: 1 })))).toBe('++++++..')
+    expect(barOf(queueBar(counts({ done: 1, working: 2, left: 1 })))).toBe('##++++..')
+    expect(barOf(queueBar(counts({ done: 1, blocked: 1, stopped: 1, working: 1, left: 1 })))).toBe('##!!.++.')
   })
 
   test('an empty queue has 8 left cells', () => {
-    expect(barOf(queueCells(counts({})))).toBe('........')
+    expect(barOf(queueBar(counts({})))).toBe('........')
   })
 
   test('a long header scales to 8 cells and keeps the cell that matters', () => {
-    expect(barOf(queueCells(counts({ blocked: 1, working: 1, left: 58 })))).toBe('+.......')
+    expect(barOf(queueBar(counts({ blocked: 1, working: 1, left: 58 })))).toBe('+.......')
   })
 })
 
@@ -349,6 +340,7 @@ describe('word rail', () => {
 describe('layout', () => {
   const rowsOf = (run: RelayRun, value: RelayStatus, now = 0) => toView(run, value, null, now).rows.map(textOf)
   const running = apply(started, agent())!
+  const title = 'Add retry backoff to the fetch client'
 
   const fixing = item('in_progress', {
     next: { stage: 'fix', reason: null },
@@ -362,53 +354,39 @@ describe('layout', () => {
 
   test('every value starts in the same column', () => {
     expect(rowsOf(running, status([item('in_progress')], 2), 240_000)).toEqual([
-      'Relay   \u25cf\u25cb\u25cb          task 1/3',
-      'stage   \u25cf\u25cf           review',
-      'title   Add retry backoff to the fetch client',
-      'agent   reviewer \u00b7 4 min',
+      'Relay   +++.....  task 1/3',
+      `item    ####+...  review  ${title}`,
     ])
   })
 
-  test('a quick item shows one mark for each stage of its profile', () => {
-    const quick = item('in_progress', {
-      next: { stage: 'impl', reason: null },
-      stages: [stage('impl', 'next', { agent: 'implementer' }), stage('test_guide', 'planned')],
-    })
-
-    expect(rowsOf(running, status([quick]))[1]).toBe('stage   ●○           next: impl')
-  })
-
   test('labels are dim, and values are not', () => {
+    const isDim = (segment: Segment | undefined) => segment !== undefined && 'text' in segment && segment.isDim
     for (const [label, value] of toView(running, status([item('in_progress')]), null, 0).rows.slice(1)) {
-      expect(label?.isDim).toBe(true)
-      expect(value?.isDim).toBeFalsy()
+      expect(isDim(label)).toBe(true)
+      expect(isDim(value)).toBeFalsy()
     }
   })
 
-  test('a fix round marks the failure and names the round', () => {
+  test('a fix round names the round', () => {
     const idle = apply(started, agent(), named(), agentEnded())!
-    expect(rowsOf(idle, status([fixing]))[1]).toBe(
-      'stage   \u25cf\u25cf\u25cf\u25cb         next: fix round 1/2',
-    )
+    expect(rowsOf(idle, status([fixing]))[1]).toBe(`item    ####+...  fix 1/2 \u203a test guide  ${title}`)
   })
 
-  test('each stage mark has the color of its state', () => {
-    const [, stages] = toView(running, status([fixing]), null, 0).rows
-    expect(stages?.slice(1, 5).map(mark => mark.color)).toEqual(['success', 'error', 'warning', undefined])
-  })
-
-  test('a failed agent blocks at the first skipped stage', () => {
+  test('a failed agent blocks at the first skipped stage, and the band names the file that says why', () => {
     const blocked = item('blocked', { stages: [stage('impl', 'done'), stage('review', 'skipped')] })
-    expect(rowsOf(running, status([blocked]))[1]).toBe('stage   \u25cf\u25cf           blocked at review')
+    expect(rowsOf(running, status([blocked])).slice(1)).toEqual([
+      `item    ####!...  blocked at review  ${title}`,
+      `see     .relay/items/${ID}/blocked.md`,
+    ])
   })
 
-  test('the header says what happens between items, beside the queue marks', () => {
+  test('the header says what happens between items, beside the queue bar', () => {
     const fresh = apply(started)!
-    expect(rowsOf(fresh, status([], 3))).toEqual(['Relay   \u25cb\u25cb\u25cb          starting'])
-    expect(rowsOf(fresh, status([item('done')], 2))[0]).toBe('Relay   \u25cf\u25cb\u25cb          between items')
+    expect(rowsOf(fresh, status([], 3))).toEqual(['Relay   ........  starting'])
+    expect(rowsOf(fresh, status([item('done')], 2))[0]).toBe('Relay   ###.....  between items')
   })
 
-  test('items that work at the same time have a row each, and each agent names its item', () => {
+  test('items that work at the same time have a row each, and the rails are padded so that the titles start in one column', () => {
     const second = item('in_progress', {
       id: '2026-12-06-other-item',
       title: 'Fix the export button',
@@ -424,12 +402,25 @@ describe('layout', () => {
     )!
 
     expect(rowsOf(run, status([item('in_progress'), second], 1), 120_000)).toEqual([
-      'Relay   \u25cf\u25cf\u25cb          2 working \u00b7 0/3 done',
-      'item    \u25cf\u25cf           review \u00b7 Add retry backoff to the fetch client',
-      'item    \u25cf            plan \u00b7 Fix the export button',
-      'agent   reviewer \u00b7 sonnet \u00b7 2 min \u00b7 retry-backoff',
-      '        planner \u00b7 opus \u00b7 2 min \u00b7 other-item',
+      'Relay   ++++++..  2 working \u00b7 0/3 done',
+      `item    ####+...  review  ${title}`,
+      'item    +.......  plan    Fix the export button',
     ])
+  })
+
+  test('a missing item has no bar, and its text starts in the rail column', () => {
+    // Between items, the band shows the item that ended last.
+    const missing = item('missing', { next: null, stages: [] })
+    expect(rowsOf(running, status([item('done', { id: 'first' }), missing])).slice(1)).toEqual([
+      `item              ${ID} is no longer in QUEUE.md`,
+    ])
+  })
+
+  test('no row has the label agent', () => {
+    const run = apply(started, agent(), named(), { type: 'agentStarted', key: 'k2', agentType: 'relay:scheduler', itemId: null, isBackground: false, now: 0 })!
+    for (const value of [null, status([item('in_progress')])]) {
+      expect(toView(run, value, null, 600_000).rows.map(textOf).some(row => row.startsWith('agent'))).toBe(false)
+    }
   })
 
   test('the pause note says that the active items finish', () => {
@@ -449,8 +440,6 @@ describe('layout', () => {
 
   test('an ended run says how many items are done', () => {
     const finished = apply(started, agent(), ended('answer'))!
-    expect(rowsOf(finished, status([item('done'), item('blocked')]))[0]).toBe(
-      'Relay   \u25cf\u25cf           finished \u00b7 1/2 done',
-    )
+    expect(rowsOf(finished, status([item('done'), item('blocked')]))[0]).toBe('Relay   ####!!!!  finished \u00b7 1/2 done')
   })
 })

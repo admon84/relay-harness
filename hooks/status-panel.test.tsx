@@ -287,16 +287,15 @@ for (const surface of SURFACES) {
       const ui = await $.ui.mount(band(surface))
 
       await shows(ui, 'task 1/3')
-      await shows(ui, 'title   Add retry backoff')
-      await shows(ui, 'review')
-      await shows(ui, 'agent   reviewer \u00b7 sonnet \u00b7 4 min')
+      await shows(ui, 'review \u203a quality \u203a test guide  Add retry backoff')
+      expect(await ui.find({ type: 'Text', text: /^agent/ })).toBeUndefined()
 
       await report($)
       await clock.settle()
-      await shows(ui, 'next: review')
+      await shows(ui, 'review \u203a quality \u203a test guide  Add retry backoff')
     })
 
-    test('two items at work show a row each, and one report removes one agent', async ($, on) => {
+    test('two items at work show a row each', async ($, on) => {
       const { clock, world } = engine(on)
       const other = { ...RUNNING, id: '2026-12-06-other-item', title: 'Fix the export button' }
       world.status = { ...world.status, items: [RUNNING, other] }
@@ -310,25 +309,39 @@ for (const surface of SURFACES) {
       await shows(ui, '2 working')
       await shows(ui, 'Add retry backoff to the fetch client')
       await shows(ui, 'Fix the export button')
-      await shows(ui, 'reviewer · sonnet · <1 min · retry-backoff')
-      await shows(ui, 'reviewer · sonnet · <1 min · other-item')
 
       await report($, 'a1')
       await clock.settle()
-      expect(await ui.find({ type: 'Text', text: /retry-backoff$/ })).toBeUndefined()
-      await shows(ui, 'agent   reviewer · sonnet · <1 min')
+      await shows(ui, 'Add retry backoff to the fetch client')
+      await shows(ui, 'Fix the export button')
     })
 
-    test('draws the marks as text on every surface', async ($, on) => {
+    test('draws the bar as text on every surface', async ($, on) => {
       const { clock } = engine(on)
 
       await command($)
       await spawn($)
       await clock.settle()
       const ui = await $.ui.mount(band(surface))
+      // The terminal draws left cells as a dash, because its dim tone is too close to the normal one.
+      const left = surface === 'terminal' ? '-' : '\u25ac'
 
       expect(await ui.find({ type: 'Svg' })).toBeUndefined()
-      await shows(ui, '\u25cf\u25cf\u25cf\u25cb\u25cb\u25cb')
+      await shows(ui, `item    ${'\u25ac'.repeat(4)}${left.repeat(4)}  review`)
+    })
+
+    test('each cell state has its tone', async ($, on) => {
+      const { clock } = engine(on)
+
+      await command($)
+      await spawn($)
+      await clock.settle()
+      const ui = await $.ui.mount(band(surface))
+      const texts = await ui.findAll({ type: 'Text' })
+      const left = surface === 'terminal' ? '----' : '\u25ac'.repeat(4)
+
+      expect(texts.find(each => each.text === '\u25ac' && each.props.color === 'warning')).toBeDefined()
+      expect(texts.find(each => each.text === left && each.props.dimColor === true)).toBeDefined()
     })
 
     test('draws a rule above the band, on the terminal only', async ($, on) => {
@@ -355,7 +368,7 @@ for (const surface of SURFACES) {
       await clock.settle()
       const ui = await $.ui.mount(band(surface))
 
-      await shows(ui, 'fix round 1/2')
+      await shows(ui, 'fix 1/2')
     })
 
     test('blocked', async ($, on) => {

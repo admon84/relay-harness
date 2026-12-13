@@ -13,10 +13,9 @@ import type {
 
 export const AGENT_PREFIX = 'relay:'
 
-const BAR_MAX_CELLS = 20
 const BAR_CELLS = 8
 const LABEL_WIDTH = 8
-const TEXT_COLUMN = 13 // where the text after the marks starts, within the value
+const GAP = '  ' // between the bar, the words, and the title of a row
 
 export type RunArgs = {
   isDryRun: boolean
@@ -34,18 +33,19 @@ export type RunEvent =
   | { type: 'turnEnded'; reason: 'answer' | 'aborted' | 'refusal' | 'error'; left: number }
   | { type: 'dismissed' }
 
-export type Mark = 'done' | 'current' | 'failed' | 'waiting'
+export type CellState = 'done' | 'head' | 'blocked' | 'left'
+export type Cell = { state: CellState }
 
-export type Segment = {
+export type TextSegment = {
   text: string
   color?: 'success' | 'error' | 'warning'
   isDim?: boolean
   isBold?: boolean
 }
+// A bar has no text and no color: a surface draws each cell state in its own glyph and tone.
+export type BarSegment = { cells: readonly Cell[] }
+export type Segment = TextSegment | BarSegment
 export type Row = readonly Segment[]
-
-export type CellState = 'done' | 'head' | 'blocked' | 'left'
-export type Cell = { state: CellState }
 export type View = { rows: readonly Row[]; canDismiss: boolean }
 
 export type QueueCounts = {
@@ -205,42 +205,7 @@ export function reduce(run: RelayRun | null, event: RunEvent): RelayRun | null {
   }
 }
 
-// Escapes keep the source ASCII. Both circles are in WGL4, so Windows code fonts have
-// them at one size. A half circle is not, and a fallback font would draw it differently.
-const FILLED = '\u25cf'
-const HOLLOW = '\u25cb'
-
-const MARKS: Record<Mark, Segment> = {
-  done: { text: FILLED, color: 'success' },
-  current: { text: FILLED, color: 'warning' },
-  failed: { text: FILLED, color: 'error' },
-  waiting: { text: HOLLOW, isDim: true },
-}
 const SEPARATOR = ' \u00b7 '
-
-// When one cell stands for several items, the mark that most needs attention wins.
-const CELL_PRIORITY: readonly Mark[] = ['current', 'failed', 'waiting', 'done']
-
-const repeated = (mark: Mark, count: number) => Array<Mark>(count).fill(mark)
-
-export function queueBar(counts: QueueCounts): Row {
-  const marks = [
-    ...repeated('done', counts.done),
-    ...repeated('failed', counts.blocked),
-    ...repeated('waiting', counts.stopped),
-    ...repeated('current', counts.working),
-    ...repeated('waiting', counts.left),
-  ]
-  const width = Math.min(marks.length, BAR_MAX_CELLS)
-
-  return Array.from({ length: width }, (_, cell) => {
-    const bucket = marks.slice(
-      Math.floor((cell * marks.length) / width),
-      Math.floor(((cell + 1) * marks.length) / width),
-    )
-    return MARKS[CELL_PRIORITY.find(mark => bucket.includes(mark))!]
-  })
-}
 
 const cellsOf = (state: CellState, count: number): Cell[] => Array.from({ length: count }, () => ({ state }))
 
@@ -248,7 +213,7 @@ const cellsOf = (state: CellState, count: number): Cell[] => Array.from({ length
 const QUEUE_CELL_PRIORITY: readonly CellState[] = ['head', 'blocked', 'left', 'done']
 
 /** The 8 cells of the queue. Each item of the run gets an equal share, at least one cell while it fits. */
-export function queueCells(counts: QueueCounts): Cell[] {
+export function queueBar(counts: QueueCounts): Cell[] {
   const states: CellState[] = [
     ...Array<CellState>(counts.done).fill('done'),
     ...Array<CellState>(counts.blocked).fill('blocked'),
@@ -271,16 +236,7 @@ const labelled = (label: string, ...value: Segment[]): Row => [
   ...value,
 ]
 
-/** Marks, then their description in a column that the header and stage rows share. */
-function marksAndText(marks: Row, ...text: Segment[]): Segment[] {
-  if (marks.length === 0) return text
-  const gap = ' '.repeat(Math.max(2, TEXT_COLUMN - marks.length))
-  return [...marks, { text: gap }, ...text]
-}
-
 const stageName = (stage: string) => stage.replaceAll('_', ' ')
-
-const isFailure = (entry: RelayStageEntry) => entry.result !== undefined && entry.result !== 'pass'
 
 /**
  * Where a blocked item failed. A review loop leaves its failing result in the
@@ -323,7 +279,7 @@ export function itemBar(item: RelayItem): Cell[] {
   return progressCells(done, counted.length, head)
 }
 
-const RAIL_SEPARATOR: Segment = { text: ' \u203a ', isDim: true }
+const RAIL_SEPARATOR: TextSegment = { text: ' \u203a ', isDim: true }
 const RAIL_LENGTH = 3 // the current stage and the two after it
 
 function railName(entry: RelayStageEntry, maxRounds: number): string {
@@ -332,7 +288,7 @@ function railName(entry: RelayStageEntry, maxRounds: number): string {
 }
 
 /** Where an item is, in words: the current stage and the next two, or the state of an item that does not move. */
-export function wordRail(run: RelayRun, item: RelayItem, maxRounds: number): Segment[] {
+export function wordRail(run: RelayRun, item: RelayItem, maxRounds: number): TextSegment[] {
   if (isBlocked(item)) {
     const failed = item.stages[blockedAt(item)]
     return [{ text: failed ? `blocked at ${stageName(failed.stage)}` : 'blocked', color: 'error' }]
@@ -353,74 +309,31 @@ export function wordRail(run: RelayRun, item: RelayItem, maxRounds: number): Seg
   ]
 }
 
-function stageMark(entry: RelayStageEntry, isBlockingStage: boolean): Mark {
-  if (isBlockingStage || isFailure(entry)) return 'failed'
-  if (entry.state === 'done') return 'done'
-  return entry.state === 'next' ? 'current' : 'waiting'
-}
+const widthOf = (segments: readonly TextSegment[]) => segments.reduce((width, segment) => width + segment.text.length, 0)
 
-function stageText(run: RelayRun, item: RelayItem, maxRounds: number): string {
-  if (isBlocked(item)) {
-    const failed = item.stages[blockedAt(item)]
-    return failed ? `blocked at ${stageName(failed.stage)}` : 'blocked'
-  }
-
-  const next = item.stages.find(entry => entry.state === 'next')
-  if (!next) return (item.next?.stage === 'stop' && item.next.reason) || `all ${item.stages.length} done`
-
-  const round = next.round === undefined ? '' : ` round ${next.round}/${maxRounds}`
-  const name = stageName(next.stage) + round
-
-  if (run.phase !== 'running') return `stopped during ${name}`
-  const isRunning = run.agents.some(agent => agent.itemId === item.id && agent.type === AGENT_PREFIX + next.agent)
-  return `${isRunning ? '' : 'next: '}${name}`
-}
-
-function itemRows(run: RelayRun, item: RelayItem, maxRounds: number): Row[] {
+/** One item on one row. The rails are padded to `railWidth`, so that the titles of all rows start in one column. */
+function itemRow(item: RelayItem, rail: readonly TextSegment[], railWidth: number): Row {
+  // A missing item has no stages. Its text starts in the rail column, as the rails of the other rows do.
   if (item.status === 'missing') {
-    return [labelled('title', { text: `${item.id} is no longer in QUEUE.md` })]
+    return labelled('item', { text: `${' '.repeat(BAR_CELLS)}${GAP}${item.id} is no longer in QUEUE.md` })
   }
+  const padding = ' '.repeat(railWidth - widthOf(rail))
 
-  const failedIndex = isBlocked(item) ? blockedAt(item) : -1
-  const marks = item.stages.map((entry, index) => MARKS[stageMark(entry, index === failedIndex)])
-  const rows = [
-    labelled('stage', ...marksAndText(marks, { text: stageText(run, item, maxRounds) })),
-    labelled('title', { text: item.title }),
-  ]
-  if (isBlocked(item)) rows.push(labelled('see', { text: `.relay/items/${item.id}/blocked.md` }))
-
-  return rows
+  return labelled('item', { cells: itemBar(item) }, { text: GAP }, ...rail, { text: padding + GAP }, { text: item.title })
 }
 
-function minutes(ms: number): string {
-  return ms < 60_000 ? '<1 min' : `${Math.floor(ms / 60_000)} min`
-}
+/** A row for each item, and for a blocked item the file that says why. */
+function itemRows(run: RelayRun, items: readonly RelayItem[], maxRounds: number): Row[] {
+  const rails = items.map(item => (item.status === 'missing' ? [] : wordRail(run, item, maxRounds)))
+  const railWidth = Math.max(0, ...rails.map(widthOf))
 
-/** An item id without its date, which every item of a run shares. */
-const shortId = (id: string) => id.replace(/^\d{4}-\d{2}-\d{2}-/, '')
-
-/** One row for each agent at work. With several, each names its item, and only the first has the label. */
-function agentRows(run: RelayRun, now: number): Row[] {
-  const isMany = run.agents.length > 1
-
-  return run.agents.map((agent, index) => {
-    const name = agent.type.slice(AGENT_PREFIX.length)
-    const family = /opus|sonnet|haiku|fable/.exec(agent.model)?.[0] ?? agent.model
-    const item = isMany && agent.itemId ? shortId(agent.itemId) : ''
-    const text = [name, family, minutes(now - agent.startedAt), item].filter(Boolean).join(SEPARATOR)
-
-    return labelled(index === 0 ? 'agent' : '', { text })
+  return items.flatMap((item, index) => {
+    const row = itemRow(item, rails[index]!, railWidth)
+    return isBlocked(item) ? [row, labelled('see', { text: `.relay/items/${item.id}/blocked.md` })] : [row]
   })
 }
 
-/** An active item on one row, when several items run at the same time. */
-function activeItemRow(run: RelayRun, item: RelayItem, maxRounds: number): Row {
-  const marks = item.stages.map(entry => MARKS[stageMark(entry, false)])
-
-  return labelled('item', ...marksAndText(marks, { text: `${stageText(run, item, maxRounds)}${SEPARATOR}${item.title}` }))
-}
-
-const PHASE_COLORS: Record<RelayRunPhase, Segment['color']> = {
+const PHASE_COLORS: Record<RelayRunPhase, TextSegment['color']> = {
   running: undefined,
   finished: 'success',
   paused: 'warning',
@@ -428,8 +341,8 @@ const PHASE_COLORS: Record<RelayRunPhase, Segment['color']> = {
   failed: 'error',
 }
 
-/** The state of the queue in a few words. The marks beside it carry the counts. */
-function queueState(run: RelayRun, status: RelayStatus, counts: QueueCounts): Segment[] {
+/** The state of the queue in a few words. The bar beside it carries the counts. */
+function queueState(run: RelayRun, status: RelayStatus, counts: QueueCounts): TextSegment[] {
   if (run.phase !== 'running') {
     const phase = { text: run.phase, color: PHASE_COLORS[run.phase] }
     return [phase, { text: `${SEPARATOR}${counts.done}/${counts.total} done` }]
@@ -443,7 +356,7 @@ function queueState(run: RelayRun, status: RelayStatus, counts: QueueCounts): Se
       : counts.working === 1
         ? `task ${finished + 1}/${counts.total}`
         : `${counts.working} working${SEPARATOR}${finished}/${counts.total} done`
-  const pause: Segment[] = status.pause_requested
+  const pause: TextSegment[] = status.pause_requested
     ? [{ text: `${SEPARATOR}pauses after ${counts.working > 1 ? 'these items' : 'this item'}`, color: 'warning' }]
     : []
 
@@ -451,14 +364,14 @@ function queueState(run: RelayRun, status: RelayStatus, counts: QueueCounts): Se
 }
 
 function headerRow(run: RelayRun, status: RelayStatus | null): Row {
-  const title: Segment = { text: 'Relay'.padEnd(LABEL_WIDTH), isBold: true }
+  const title: TextSegment = { text: 'Relay'.padEnd(LABEL_WIDTH), isBold: true }
   if (!status) {
     const phase = run.phase === 'running' ? 'starting' : run.phase
     return [title, { text: phase, color: PHASE_COLORS[run.phase] }]
   }
   const counts = queueCounts(status, run.max)
 
-  return [title, ...marksAndText(queueBar(counts), ...queueState(run, status, counts))]
+  return [title, { cells: queueBar(counts) }, { text: GAP }, ...queueState(run, status, counts)]
 }
 
 /** What the person can do or read after the run. */
@@ -477,21 +390,15 @@ function adviceRows(phase: RelayRunPhase, status: RelayStatus): Row[] {
   return phase === 'failed' ? [labelled('see', { text: 'the error above' }), ...rows] : rows
 }
 
-function bodyRows(run: RelayRun, status: RelayStatus, now: number): Row[] {
+function bodyRows(run: RelayRun, status: RelayStatus): Row[] {
   const { phase } = run
   const active = activeItems(status)
-  // With one active item, the band shows it. Between items, it shows the one that ended last.
-  const item = active.length === 1 ? active[0] : status.items.at(-1)
-  // A finished or paused run has no item left to look at.
+  const last = status.items.at(-1)
+  // Between items, the band shows the item that ended last. A finished or paused run has no item left to look at.
   const isOver = phase === 'finished' || phase === 'paused'
-  const itemBlock =
-    isOver || !item
-      ? []
-      : active.length > 1
-        ? active.map(each => activeItemRow(run, each, status.max_rounds))
-        : itemRows(run, item, status.max_rounds)
+  const shown = isOver ? [] : active.length > 0 ? active : last ? [last] : []
 
-  return [...itemBlock, ...agentRows(run, now), ...(phase === 'running' ? [] : adviceRows(phase, status))]
+  return [...itemRows(run, shown, status.max_rounds), ...(phase === 'running' ? [] : adviceRows(phase, status))]
 }
 
 /** The rows of the band. `now` is in the milliseconds of `$.clock.now()`. */
@@ -501,7 +408,7 @@ export function toView(
   statusError: string | null,
   now: number,
 ): View {
-  const body = status ? bodyRows(run, status, now) : agentRows(run, now)
+  const body = status ? bodyRows(run, status) : []
   const error = statusError ? [labelled('error', { text: statusError, color: 'error' })] : []
 
   return { rows: [headerRow(run, status), ...body, ...error], canDismiss: run.phase !== 'running' }
