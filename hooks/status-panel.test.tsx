@@ -82,12 +82,12 @@ function engine(on: On) {
   return { clock, world }
 }
 
-const command = ($: Engine, args = '') =>
+const command = ($: Engine, args = '', presentation: { isColorless?: true } = {}) =>
   $.command.run({
     command: 'relay:run',
     args,
     origin: { kind: 'composer' },
-    presentation: { isFullscreen: false, columns: 80 },
+    presentation: { isFullscreen: false, columns: 80, ...presentation },
   })
 
 const spawn = ($: Engine, background = false, toolUseId = 't1', itemId = ID) =>
@@ -342,6 +342,21 @@ for (const surface of SURFACES) {
 
       expect(texts.find(each => each.text === '\u25ac' && each.props.color === 'warning')).toBeDefined()
       expect(texts.find(each => each.text === left && each.props.dimColor === true)).toBeDefined()
+    })
+
+    test('a colorless terminal draws a blocked cell as !', async ($, on) => {
+      const { clock, world } = engine(on)
+      world.status = { ...world.status, items: [item('blocked', ['[plan]', '[impl]', '-review', '-retro'], 'review')] }
+
+      await command($, '', { isColorless: true })
+      await spawn($)
+      await report($)
+      await clock.settle()
+      const ui = await $.ui.mount(band(surface))
+      // Desktop keeps its tones, because the colorless flag comes from the terminal.
+      const bar = surface === 'terminal' ? `${'\u25ac'.repeat(4)}!---` : '\u25ac'.repeat(8)
+
+      await shows(ui, `item    ${bar}  blocked at review`)
     })
 
     test('draws a rule above the band, on the terminal only', async ($, on) => {

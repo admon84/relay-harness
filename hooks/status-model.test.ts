@@ -41,7 +41,7 @@ const status = (items: RelayItem[], left = 0, extra: Partial<RelayStatus> = {}):
 
 const apply = (...events: RunEvent[]): RelayRun | null => events.reduce(reduce, null as RelayRun | null)
 
-const started: RunEvent = { type: 'started', max: null, stopAfter: null }
+const started: RunEvent = { type: 'started', max: null, stopAfter: null, isColorless: false }
 const agent = (isBackground = false, key = 'k1', itemId: string | null = ID): RunEvent => ({
   type: 'agentStarted',
   key,
@@ -84,6 +84,12 @@ describe('parsing', () => {
 describe('reducer', () => {
   test('an agent without a run starts one', () => {
     expect(apply(agent())).toMatchObject({ phase: 'running', itemIds: [ID] })
+  })
+
+  test('the started event keeps isColorless', () => {
+    expect(apply({ ...started, isColorless: true })?.isColorless).toBe(true)
+    expect(apply(started)?.isColorless).toBe(false)
+    expect(apply(agent())?.isColorless).toBe(false)
   })
 
   test('an item that gets several agents is listed once', () => {

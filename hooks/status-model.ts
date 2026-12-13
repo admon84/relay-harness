@@ -24,7 +24,7 @@ export type RunArgs = {
 }
 
 export type RunEvent =
-  | { type: 'started'; max: number | null; stopAfter: RelayStopAfter | null }
+  | { type: 'started'; max: number | null; stopAfter: RelayStopAfter | null; isColorless: boolean }
   | { type: 'agentStarted'; key: string; agentType: string; itemId: string | null; isBackground: boolean; now: number }
   | { type: 'agentModel'; key: string; model: string; agentId: string }
   // An agent that ended, by its id. An agent that the engine did not start has no id, so its key names it.
@@ -86,7 +86,7 @@ export function statusArgs(run: RelayRun): string[] {
   return ['status', '--items', run.itemIds.join(','), ...stopAfter]
 }
 
-function newRun(max: number | null, stopAfter: RelayStopAfter | null): RelayRun {
+function newRun(max: number | null, stopAfter: RelayStopAfter | null, isColorless: boolean): RelayRun {
   return {
     phase: 'running',
     max,
@@ -94,6 +94,7 @@ function newRun(max: number | null, stopAfter: RelayStopAfter | null): RelayRun 
     itemIds: [],
     agents: [],
     pauseSeen: false,
+    isColorless,
   }
 }
 
@@ -156,13 +157,14 @@ function endTurn(run: RelayRun, reason: string, left: number): RelayRun | null {
 }
 
 export function reduce(run: RelayRun | null, event: RunEvent): RelayRun | null {
-  if (event.type === 'started') return newRun(event.max, event.stopAfter)
+  if (event.type === 'started') return newRun(event.max, event.stopAfter, event.isColorless)
   if (event.type === 'dismissed') return null
 
   const isActive = run?.phase === 'running'
 
   if (event.type === 'agentStarted') {
-    const active = isActive ? run : newRun(null, null)
+    // A run that an agent started has no command.run, so nothing says that its terminal is colorless.
+    const active = isActive ? run : newRun(null, null, false)
     const { itemId } = event
     const isNewItem = itemId !== null && !active.itemIds.includes(itemId)
 

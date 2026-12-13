@@ -21,6 +21,7 @@ export type RelayRun = {
   itemIds: readonly string[] // the items of this run, in the order they started
   agents: readonly RelayAgent[] // the agents at work now, in the order they started
   pauseSeen: boolean // the PAUSE flag showed during this run
+  isColorless: boolean // the terminal of the run shows no color; false for a run that an agent started
 }
 
 // The output of `relay_state.py status`.

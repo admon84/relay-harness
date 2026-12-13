@@ -30,6 +30,14 @@ const CELL_LOOKS: Record<CellState, CellLook> = {
 // In the default terminal themes the dim tone is too close to the normal one, and a bar
 // with dim left cells looks full. A dash gives the left cells a shape of their own.
 const TERMINAL_LOOKS: Record<CellState, CellLook> = { ...CELL_LOOKS, left: { glyph: '-', isDim: true } }
+// With no color, tone tells nothing, so each state that the person must see has its own glyph.
+// The head looks like a done cell, and the word rail still names the stage.
+const COLORLESS_LOOKS: Record<CellState, CellLook> = {
+  done: { glyph: FLAT_BAR },
+  head: { glyph: FLAT_BAR },
+  blocked: { glyph: '!' },
+  left: { glyph: '-' },
+}
 
 /** Next cells with the same state, as one run each, so that a bar is a few elements at most. */
 function cellRuns(cells: readonly Cell[]): { state: CellState; count: number }[] {
@@ -165,7 +173,7 @@ export const register: Register = on => {
     if (!isDryRun) {
       await update($, statusAtom, () => null)
       await update($, errorAtom, () => null)
-      await dispatch($, { type: 'started', max, stopAfter })
+      await dispatch($, { type: 'started', max, stopAfter, isColorless: e.presentation.isColorless === true })
       await syncTimer($)
       void refresh($)
       void writeSession($)
@@ -247,7 +255,7 @@ export const register: Register = on => {
     const { Box, Button, Text } = $.ui.resolve(e)
     const isTerminal = e.surface === 'terminal'
 
-    const looks = isTerminal ? TERMINAL_LOOKS : CELL_LOOKS
+    const looks = !isTerminal ? CELL_LOOKS : run.isColorless ? COLORLESS_LOOKS : TERMINAL_LOOKS
 
     const line = (segments: Row) => (
       <Text wrap="truncate-end">
