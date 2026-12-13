@@ -44,7 +44,7 @@ A bar segment has no text and no color. Text segments keep their color fields, a
 
 | Function | Change |
 |---|---|
-| `queueBar` | Gives 8 cells of `Cell`, not up to 20 circles. Each item gets an equal share. |
+| `queueBar` | Gives 8 cells of `Cell`, not up to 20 circles. Each item gets an equal share. Step 1 adds it as `queueCells`, and step 3 replaces the old `queueBar` with it. |
 | `toView` | Builds the new rows. It no longer adds agent rows. |
 | `headerRow` | Puts the bar, a gap of 2, and the queue state. It no longer calls `marksAndText`. |
 | `bodyRows` | Gives one item row for each item it shows, and the `see` row for a blocked item. It keeps its rule for which items to show. |
@@ -79,7 +79,8 @@ The parse functions, `statusArgs`, `queueCounts`, and `reduce` stay as they are.
 
 ### Item bar
 
-- `done` is the count of stages with the state `done`. `total` is the count of all stages, skipped stages included.
+- A fix round does not count. A fix round is a stage entry with a `round`. The review entry just before it does not count either.
+- `done` is the count of the stages that count and have the state `done`. `total` is the count of the stages that count, skipped stages included.
 - The bar has `round(done / total * 8)` done cells. JavaScript `Math.round` rounds a half up, so 1 of 16 gives 1 cell.
 - If no stage has the state `next` and the item is not blocked, the item is finished. A finished item has 8 done cells and no head.
 - An item that is not finished has 7 done cells at most. Then the head always has a cell.
@@ -92,16 +93,16 @@ The parse functions, `statusArgs`, `queueCounts`, and `reduce` stay as they are.
 | Half done | 3 of 6 | `####+...` | `review › quality › test guide` |
 | Near the end | 5 of 6 | `#######+` | `retro` |
 | Cap | 15 of 16 | `#######+` | the next stage |
-| Fix round | 2 of 4: impl, review (fail), fix round 1, test guide | `####+...` | `fix 1/2 › test guide` |
+| Fix round | 1 of 2: impl, review (fail), fix round 1, test guide. Review and fix do not count. | `####+...` | `fix 1/2 › test guide` |
 | Blocked | 1 of 2, the second stage skipped | `####!...` | `blocked at review` in red |
 | Item done | 6 of 6, status `done` | `########` | `done` in green |
 | Stopped with `--stop-after` | all stages of the timeline done, next `stop` | `########` | the stop reason, as today |
 | Interrupted run | 3 of 6 | `####+...` | `stopped during review` |
-| No stages | 0 of 0 | `........` | the status text |
+| No stages | 0 of 0 | `........` | the item status, for example `queued` |
 
 A run with `--stop-after impl` gets a short timeline from `relay_state.py status`, because the timeline ends at `stop`. Such an item reaches 8 cells at its last stage. This is correct, because the run does no more stages for it.
 
-A fix round adds stages to the timeline, so the bar can move back. For example, 4 of 6 gives 5 cells. After a failed review, 4 of 8 gives 4 cells. Open question 2 asks you to accept or refuse this.
+A fix round adds stages to the timeline. The bar does not count them, so it never moves back and never grows. During a fix round the bar stays where it was before the review. When the review passes, the bar moves on. A review that still fails after the last round, and that the item keeps as quality debt, counts as done. You chose this rule in open question 2.
 
 A missing item has no stages. Its row has no bar. The text `<id> is no longer in QUEUE.md` starts in the rail column, so that it lines up with the rails of the other rows.
 
@@ -235,7 +236,8 @@ New tests:
 - `a bar that is not finished keeps a cell for the head`: 15 of 16 gives `#######+`.
 - `a finished item has 8 done cells and no head`: status `done`, and a `--stop-after` timeline with next `stop`.
 - `a blocked item has a red head`: `####!...`.
-- `a fix round adds stages, and the bar can move back`: 4 of 6, then 4 of 8.
+- `a fix round neither adds cells nor moves the bar back`: 2 of 6 before and during the fix round, then 3 of 6.
+- `a review that fails after the last round counts as done`.
 - `an item with no stages has 8 left cells`.
 - `the header gives each item an equal share`: 3 items give 3, 3, and 2 cells. 2 working of 4 with 1 done gives `##++++..`.
 - `a long header scales to 8 cells and keeps the cell that matters`: replaces the 20-cell test.
@@ -284,7 +286,7 @@ Also run `claude plugin validate .` after a step that removes a file or changes 
 
 At the records step:
 
-- `docs/usage.md`, section "Watch a run": replace the mockup with the new rows. Replace the mark table with a table of the four cell states and their tones. Remove the agent row and the sentence about 20 items. Say that the header gives each item an equal share of 8 cells, and that a fix round can move a bar back. Name the `-` glyph for a colorless terminal.
+- `docs/usage.md`, section "Watch a run": replace the mockup with the new rows. Replace the mark table with a table of the four cell states and their tones. Remove the agent row and the sentence about 20 items. Say that the header gives each item an equal share of 8 cells, and that a fix round does not move a bar. Name the `-` glyph for a colorless terminal.
 - `README.md`, section "Status panel": the band no longer shows the running agent.
 - `ARCHITECTURE.md`, code map: remove `mark-svg.ts` from the line about the panel.
 - `docs/test-status.md`: add the flat bar to the list of what no real run covered, until a real run shows it.
@@ -299,7 +301,7 @@ The pulse step adds one sentence to `docs/usage.md` and one line to the changelo
 These answer the questions of the design file. "Decision" marks a question that needs your answer before its step.
 
 1. Slots or progress in the queue bar. I recommend slots, one equal share for each item. The item rows already show progress, and slots match the current tests. No decision needed.
-2. A fix round moves an item bar back. Decision. I recommend that you accept it. A length fixed at the first plan needs a stored length for each item across polls. That adds state for a rare case.
+2. A fix round moves an item bar back. Decided: no. A fix round must not change the bar. The rule in "Cell rules" leaves fix rounds and the reviews that they answer out of the count. It needs no stored state.
 3. The bar width on a narrow terminal. I recommend 8 cells at every width. The fixed part of a row is 53 columns at most, and the title truncates first. No decision needed.
 4. One mark for each stage for a single item. I recommend no. A second layout brings back the ragged width as soon as a second item starts or a fix round runs. No decision needed.
 5. A time hint after 5 minutes. Decision. I recommend yes. After an agent of the item runs for 5 minutes, a dim ` · 7 min` follows the rail. A planner takes 9 to 15 minutes, and the stage time limit is 60 minutes. With no time, an item at minute 1 and an item at minute 50 look the same. `startedAt` is already in the state, and the 5-second poll redraws the minutes.
@@ -359,7 +361,7 @@ The local folder marketplace runs Relay from this checkout. CONTRIBUTING.md desc
 | The dim tone is close to the normal tone | Left cells look done, and a bar looks full. X2 and question 9 cover it. |
 | Color is off | All tones look the same. The colorless table of step 4 covers the case that the plugin can see. |
 | The colorless table has no head shape | The bar shows one more filled cell than the done count. The rail still names the stage. |
-| A fix round adds stages | A bar moves back by a cell or more. Question 2. |
+| A fix round adds stages | The bar stays still during the round. Question 2. |
 | The agent row goes | The model and the time go with it. A long agent looks the same as a stuck one. Question 5. |
 | An agent has no item | Nothing live shows while the run schedules. Question 7. |
 | The pulse does not ship | Between stages and during an agent, the band looks the same, because the `next: ` prefix is gone. |

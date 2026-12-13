@@ -14,6 +14,7 @@ import type {
 export const AGENT_PREFIX = 'relay:'
 
 const BAR_MAX_CELLS = 20
+const BAR_CELLS = 8
 const LABEL_WIDTH = 8
 const TEXT_COLUMN = 13 // where the text after the marks starts, within the value
 
@@ -43,6 +44,9 @@ export type Segment = {
   isBold?: boolean
 }
 export type Row = readonly Segment[]
+
+export type CellState = 'done' | 'head' | 'blocked' | 'left'
+export type Cell = { state: CellState }
 export type View = { rows: readonly Row[]; canDismiss: boolean }
 
 export type QueueCounts = {
@@ -239,6 +243,30 @@ export function queueBar(counts: QueueCounts): Row {
   })
 }
 
+const cellsOf = (state: CellState, count: number): Cell[] => Array.from({ length: count }, () => ({ state }))
+
+// When one cell stands for several items, the state that most needs attention wins.
+const QUEUE_CELL_PRIORITY: readonly CellState[] = ['head', 'blocked', 'left', 'done']
+
+/** The 8 cells of the queue. Each item of the run gets an equal share, at least one cell while it fits. */
+export function queueCells(counts: QueueCounts): Cell[] {
+  const states: CellState[] = [
+    ...Array<CellState>(counts.done).fill('done'),
+    ...Array<CellState>(counts.blocked).fill('blocked'),
+    ...Array<CellState>(counts.stopped).fill('left'),
+    ...Array<CellState>(counts.working).fill('head'),
+    ...Array<CellState>(counts.left).fill('left'),
+  ]
+  if (states.length === 0) return cellsOf('left', BAR_CELLS)
+
+  return Array.from({ length: BAR_CELLS }, (_, cell) => {
+    const start = Math.floor((cell * states.length) / BAR_CELLS)
+    const end = Math.max(start + 1, Math.floor(((cell + 1) * states.length) / BAR_CELLS))
+    const share = states.slice(start, end)
+    return { state: QUEUE_CELL_PRIORITY.find(state => share.includes(state))! }
+  })
+}
+
 const labelled = (label: string, ...value: Segment[]): Row => [
   { text: label.padEnd(LABEL_WIDTH), isDim: true },
   ...value,
@@ -262,6 +290,68 @@ const isFailure = (entry: RelayStageEntry) => entry.result !== undefined && entr
 function blockedAt(item: RelayItem): number {
   const skipped = item.stages.findIndex(entry => entry.state === 'skipped')
   return item.next?.stage === 'blocked' ? item.stages.findLastIndex(entry => entry.state === 'done') : skipped
+}
+
+/**
+ * Done cells, then the head, then the cells that are left. A bar that is not
+ * finished keeps a cell for its head, so it never looks full before the end.
+ */
+function progressCells(done: number, total: number, head: 'head' | 'blocked' | null): Cell[] {
+  if (head === null) return cellsOf('done', BAR_CELLS)
+  const share = total === 0 ? 0 : done / total
+  const filled = Math.min(BAR_CELLS - 1, Math.round(share * BAR_CELLS))
+  return [...cellsOf('done', filled), { state: head }, ...cellsOf('left', BAR_CELLS - filled - 1)]
+}
+
+/**
+ * The stages that count toward progress. A fix round, the entry with a `round`,
+ * and the failed review just before it repeat work that the bar already counts.
+ * Without them, a fix round neither adds cells nor moves the bar back.
+ */
+function progressStages(stages: readonly RelayStageEntry[]): RelayStageEntry[] {
+  return stages.filter((entry, index) => entry.round === undefined && stages[index + 1]?.round === undefined)
+}
+
+/** The 8 cells of one item, from its stages. */
+export function itemBar(item: RelayItem): Cell[] {
+  if (item.stages.length === 0) return cellsOf('left', BAR_CELLS)
+
+  const counted = progressStages(item.stages)
+  const done = counted.filter(entry => entry.state === 'done').length
+  const isFinished = !isBlocked(item) && !item.stages.some(entry => entry.state === 'next')
+  const head = isFinished ? null : isBlocked(item) ? 'blocked' : 'head'
+
+  return progressCells(done, counted.length, head)
+}
+
+const RAIL_SEPARATOR: Segment = { text: ' \u203a ', isDim: true }
+const RAIL_LENGTH = 3 // the current stage and the two after it
+
+function railName(entry: RelayStageEntry, maxRounds: number): string {
+  const round = entry.round === undefined ? '' : ` ${entry.round}/${maxRounds}`
+  return stageName(entry.stage) + round
+}
+
+/** Where an item is, in words: the current stage and the next two, or the state of an item that does not move. */
+export function wordRail(run: RelayRun, item: RelayItem, maxRounds: number): Segment[] {
+  if (isBlocked(item)) {
+    const failed = item.stages[blockedAt(item)]
+    return [{ text: failed ? `blocked at ${stageName(failed.stage)}` : 'blocked', color: 'error' }]
+  }
+
+  const nextIndex = item.stages.findIndex(entry => entry.state === 'next')
+  const next = item.stages[nextIndex]
+  if (!next) {
+    if (item.status === 'done') return [{ text: 'done', color: 'success' }]
+    return [{ text: (item.next?.stage === 'stop' && item.next.reason) || stageName(item.status) }]
+  }
+  if (run.phase !== 'running') return [{ text: `stopped during ${railName(next, maxRounds)}` }]
+
+  const later = item.stages.slice(nextIndex + 1, nextIndex + RAIL_LENGTH)
+  return [
+    { text: railName(next, maxRounds), color: 'warning', isBold: true },
+    ...later.flatMap(entry => [RAIL_SEPARATOR, { text: railName(entry, maxRounds), isDim: true }]),
+  ]
 }
 
 function stageMark(entry: RelayStageEntry, isBlockingStage: boolean): Mark {

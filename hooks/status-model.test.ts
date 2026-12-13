@@ -1,8 +1,18 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { RelayItem, RelayRun, RelayStageEntry, RelayStatus } from '../types'
-import { parseItemId, parseRunArgs, queueBar, queueCounts, reduce, toView } from './status-model'
-import type { Row, RunEvent } from './status-model'
+import {
+  itemBar,
+  parseItemId,
+  parseRunArgs,
+  queueBar,
+  queueCells,
+  queueCounts,
+  reduce,
+  toView,
+  wordRail,
+} from './status-model'
+import type { Cell, CellState, QueueCounts, Row, RunEvent } from './status-model'
 
 const ID = '2026-12-06-retry-backoff'
 
@@ -51,6 +61,9 @@ const ended = (reason: 'answer' | 'aborted' | 'refusal' | 'error', left = 0): Ru
 })
 
 const textOf = (row: Row) => row.map(segment => segment.text).join('')
+
+const KEYS: Record<CellState, string> = { done: '#', head: '+', blocked: '!', left: '.' }
+const barOf = (cells: readonly Cell[]) => cells.map(cell => KEYS[cell.state]).join('')
 
 describe('parsing', () => {
   test('the item id comes from a Windows, POSIX, or trailing-slash folder', () => {
@@ -171,6 +184,165 @@ describe('queue counts', () => {
     const bar = textOf(queueBar(counts))
     expect(bar).toHaveLength(20)
     expect(queueBar(counts)[0]?.color).toBe('warning')
+  })
+})
+
+describe('item bar', () => {
+  /** `done` stages done, then the next stage, then planned stages, `total` in all. */
+  const progress = (done: number, total: number) =>
+    item('in_progress', {
+      stages: Array.from({ length: total }, (_, index) =>
+        stage(`s${index}`, index < done ? 'done' : index === done ? 'next' : 'planned'),
+      ),
+    })
+
+  test('an item bar fills round(done / total * 8) cells and puts the head after them', () => {
+    expect(barOf(itemBar(progress(0, 6)))).toBe('+.......')
+    expect(barOf(itemBar(progress(1, 6)))).toBe('#+......')
+    expect(barOf(itemBar(progress(3, 6)))).toBe('####+...')
+    expect(barOf(itemBar(progress(5, 6)))).toBe('#######+')
+  })
+
+  test('a bar that is not finished keeps a cell for the head', () => {
+    expect(barOf(itemBar(progress(15, 16)))).toBe('#######+')
+  })
+
+  test('a finished item has 8 done cells and no head', () => {
+    const done = item('done', { next: { stage: 'finish', reason: null }, stages: [stage('impl', 'done')] })
+    const stopped = item('in_progress', {
+      next: { stage: 'stop', reason: 'stopped after impl' },
+      stages: [stage('plan', 'done'), stage('impl', 'done')],
+    })
+    expect(barOf(itemBar(done))).toBe('########')
+    expect(barOf(itemBar(stopped))).toBe('########')
+  })
+
+  test('a blocked item has a red head', () => {
+    const blocked = item('blocked', { stages: [stage('impl', 'done'), stage('review', 'skipped')] })
+    expect(barOf(itemBar(blocked))).toBe('####!...')
+  })
+
+  test('a fix round neither adds cells nor moves the bar back', () => {
+    const at = (...middle: RelayStageEntry[]) =>
+      itemBar(
+        item('in_progress', {
+          stages: [stage('plan', 'done'), stage('impl', 'done'), ...middle, stage('test_guide', 'planned'), stage('retro', 'planned')],
+        }),
+      )
+    const failed = stage('review', 'done', { result: 'fail' })
+
+    expect(barOf(at(stage('review', 'next'), stage('quality', 'planned')))).toBe('###+....')
+    expect(barOf(at(failed, stage('fix', 'next', { round: 1 }), stage('review', 'planned'), stage('quality', 'planned')))).toBe(
+      '###+....',
+    )
+    expect(barOf(at(failed, stage('fix', 'done', { round: 1 }), stage('review', 'next'), stage('quality', 'planned')))).toBe(
+      '###+....',
+    )
+    expect(barOf(at(failed, stage('fix', 'done', { round: 1 }), stage('review', 'done', { result: 'pass' }), stage('quality', 'next')))).toBe(
+      '####+...',
+    )
+  })
+
+  test('a review that fails after the last round counts as done', () => {
+    const debt = item('in_progress', {
+      stages: [
+        stage('plan', 'done'),
+        stage('impl', 'done'),
+        stage('review', 'done', { result: 'pass' }),
+        stage('quality', 'done', { result: 'fail' }),
+        stage('refactor', 'done', { round: 1 }),
+        stage('quality', 'done', { result: 'fail' }),
+        stage('refactor', 'done', { round: 2 }),
+        stage('quality', 'done', { result: 'fail' }),
+        stage('test_guide', 'next'),
+        stage('retro', 'planned'),
+      ],
+    })
+    expect(barOf(itemBar(debt))).toBe('#####+..')
+  })
+
+  test('an item with no stages has 8 left cells', () => {
+    expect(barOf(itemBar(item('queued', { next: null, stages: [] })))).toBe('........')
+  })
+})
+
+describe('queue cells', () => {
+  const counts = (extra: Partial<QueueCounts>): QueueCounts => {
+    const value = { done: 0, blocked: 0, stopped: 0, working: 0, left: 0, ...extra }
+    return { ...value, total: value.done + value.blocked + value.stopped + value.working + value.left }
+  }
+
+  test('the header gives each item an equal share', () => {
+    expect(barOf(queueCells(counts({ working: 1, left: 2 })))).toBe('+++.....')
+    expect(barOf(queueCells(counts({ working: 2, left: 1 })))).toBe('++++++..')
+    expect(barOf(queueCells(counts({ done: 1, working: 2, left: 1 })))).toBe('##++++..')
+    expect(barOf(queueCells(counts({ done: 1, blocked: 1, stopped: 1, working: 1, left: 1 })))).toBe('##!!.++.')
+  })
+
+  test('an empty queue has 8 left cells', () => {
+    expect(barOf(queueCells(counts({})))).toBe('........')
+  })
+
+  test('a long header scales to 8 cells and keeps the cell that matters', () => {
+    expect(barOf(queueCells(counts({ blocked: 1, working: 1, left: 58 })))).toBe('+.......')
+  })
+})
+
+describe('word rail', () => {
+  const running = apply(started, agent())!
+  const railOf = (value: RelayItem, run = running) => textOf(wordRail(run, value, 2))
+  const at = (next: number) =>
+    item('in_progress', {
+      stages: ['plan', 'impl', 'review', 'quality', 'test_guide', 'retro'].map((name, index) =>
+        stage(name, index < next ? 'done' : index === next ? 'next' : 'planned'),
+      ),
+    })
+
+  test('the word rail names the current stage and the next two', () => {
+    expect(railOf(at(0))).toBe('plan \u203a impl \u203a review')
+    expect(railOf(at(2))).toBe('review \u203a quality \u203a test guide')
+  })
+
+  test('the word rail gets shorter near the end', () => {
+    expect(railOf(at(3))).toBe('quality \u203a test guide \u203a retro')
+    expect(railOf(at(4))).toBe('test guide \u203a retro')
+    expect(railOf(at(5))).toBe('retro')
+  })
+
+  test('the word rail names a round', () => {
+    const fixing = item('in_progress', {
+      stages: [
+        stage('impl', 'done'),
+        stage('review', 'done', { result: 'fail' }),
+        stage('fix', 'next', { round: 1 }),
+        stage('test_guide', 'planned'),
+      ],
+    })
+    expect(railOf(fixing)).toBe('fix 1/2 \u203a test guide')
+  })
+
+  test('the current stage is bold yellow, and the next stages and the separators are dim', () => {
+    const [current, ...rest] = wordRail(running, at(4), 2)
+    expect(current).toEqual({ text: 'test guide', color: 'warning', isBold: true })
+    expect(rest).toEqual([
+      { text: ' \u203a ', isDim: true },
+      { text: 'retro', isDim: true },
+    ])
+  })
+
+  test('an item that does not move names its state', () => {
+    const blocked = item('blocked', { stages: [stage('impl', 'done'), stage('review', 'skipped')] })
+    const done = item('done', { next: { stage: 'finish', reason: null }, stages: [stage('impl', 'done')] })
+    const stopped = item('in_progress', { next: { stage: 'stop', reason: 'stopped after impl' }, stages: [stage('impl', 'done')] })
+
+    expect(wordRail(running, blocked, 2)).toEqual([{ text: 'blocked at review', color: 'error' }])
+    expect(wordRail(running, done, 2)).toEqual([{ text: 'done', color: 'success' }])
+    expect(railOf(stopped)).toBe('stopped after impl')
+    expect(railOf(item('queued', { next: null, stages: [] }))).toBe('queued')
+  })
+
+  test('an interrupted run says where it stopped', () => {
+    expect(railOf(at(2), apply(started, agent(), ended('aborted'))!)).toBe('stopped during review')
   })
 })
 
