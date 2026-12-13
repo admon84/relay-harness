@@ -5,6 +5,7 @@ import type { On } from 'claude-code'
 import { REPEAT_LIMIT, RepeatGuard, callKey } from './loop-guard'
 
 let clock: ReturnType<typeof mock.clock>
+let toolUses = 0 // each Agent tool call has its own id, and the status panel tells spawns apart by it
 
 /** Stands for the engine beneath the plugin. Its calls work: the mock cannot make a tool answer an error. */
 function engine(on: On) {
@@ -21,7 +22,16 @@ function engine(on: On) {
 }
 
 async function spawn($: Engine, subagentType = 'relay:implementer') {
-  await $.agent.spawn({ subagentType, prompt: 'Item folder: C:\\repo\\.relay\\items\\a', description: 'stage' })
+  await $.agent.spawn({
+    subagentType,
+    prompt: 'Item folder: C:\\repo\\.relay\\items\\a',
+    description: 'stage',
+    tool_use_id: `t${++toolUses}`,
+    provider: { plugin: 'relay', tier: 'user' },
+    parentModel: 'claude-sonnet-5-5',
+    background: false,
+    fork: false,
+  })
   // The status panel starts a read that it does not await. Let it end before the test does.
   await clock.settle()
 }

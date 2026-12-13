@@ -7,6 +7,7 @@ const WORK = 'C:\\repo\\.claude\\worktrees\\relay-1234'
 const PROMPT = `Item folder: ${ITEM}\nWork folder: ${WORK}\nBase commit: abc`
 
 let clock: ReturnType<typeof mock.clock>
+let toolUses = 0 // each Agent tool call has its own id, and the status panel tells spawns apart by it
 
 /** Stands for the engine beneath the plugin: each spawn gets the next id, and each write succeeds. */
 function engine(on: On) {
@@ -22,7 +23,17 @@ function engine(on: On) {
 }
 
 async function spawn($: Engine, subagentType: string, prompt = PROMPT, parentAgentId?: string) {
-  await $.agent.spawn({ subagentType, prompt, description: 'stage', ...(parentAgentId && { parentAgentId }) })
+  await $.agent.spawn({
+    subagentType,
+    prompt,
+    description: 'stage',
+    tool_use_id: `t${++toolUses}`,
+    provider: { plugin: 'relay', tier: 'user' },
+    parentModel: 'claude-sonnet-5-5',
+    background: false,
+    fork: false,
+    ...(parentAgentId && { parentAgentId }),
+  })
   // The status panel starts a read that it does not await. Let it end before the test does.
   await clock.settle()
 }
