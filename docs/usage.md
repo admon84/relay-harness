@@ -351,20 +351,21 @@ item    ▬▬▬▬----  review › quality › test guide  Add retry backoff t
 
 The first row has a bar of 8 cells for the run, then the state of the queue. Each item of the run gets an equal share of the cells. If a run has more than 8 items, one cell stands for several items, and it shows the state that needs the most attention.
 
-Each active item has one row: a bar of 8 cells, the word rail, and the title. The bar fills with the share of the stages that are done. A fix round does not move the bar. The word rail names the current stage in bold yellow, then the next two stages, dim. A round shows as `fix 1/2`. A blocked item shows `blocked at <stage>` in red, and a done item shows `done` in green.
+Each active item has one row: a bar of 8 cells, the word rail, and the title. The bar fills with the share of the stages that are done. A fix round does not move the bar. The word rail names the current stage in bold blue, then the next two stages, dim. A round shows as `fix 1/2`. A blocked item shows `blocked at <stage>` in red, and a done item shows `done` in green.
 
 Every cell has the same glyph. Only the tone changes:
 
 | Cell | Look | Meaning |
 |---|---|---|
-| Done | `▬` in the normal text color | Item or stage done |
-| Head | `▬` in yellow | Current stage, or an item at work |
+| Done | `▬` in green | Item or stage done |
+| Head | `▬` in blue | Current stage, or an item at work |
 | Blocked | `▬` in red | Blocked item |
-| Left | `▬` dim in Desktop, `-` dim in a terminal | Not done yet, or stopped with `--stop-after` |
+| Stopped | `▬` in gray | Item stopped by `--stop-after` or by an interrupted run |
+| Left | `▬` dim in Desktop, `-` dim in a terminal | Not started yet |
 
-While an agent works on an item, the head pulses between two yellows, one step each second. Between two stages the head is steady.
+While an agent works on an item, the head pulses between two blues, one step each second. Between two stages the head is steady.
 
-In a terminal with no color, from `NO_COLOR` or `--no-color`, a blocked cell is `!`. The head then looks like a done cell, and the word rail still names the stage.
+In a terminal with no color, from `NO_COLOR` or `--no-color`, a blocked cell is `!`, and a stopped cell is `x`. The head then looks like a done cell, and the word rail still names the stage.
 
 After an agent works on an item for 5 minutes, the rail shows its time, for example `· 7 min`. An agent that works for no item, such as the scheduler, shows in the first row, for example `starting · scheduler`.
 

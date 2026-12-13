@@ -347,7 +347,8 @@ for (const surface of SURFACES) {
       const texts = await ui.findAll({ type: 'Text' })
       const left = surface === 'terminal' ? '----' : '\u25ac'.repeat(4)
 
-      expect(texts.find(each => each.text === '\u25ac' && each.props.color === 'warning')).toBeDefined()
+      expect(texts.find(each => each.text === '\u25ac'.repeat(3) && each.props.color === 'success')).toBeDefined()
+      expect(texts.find(each => each.text === '\u25ac' && each.props.color === 'suggestion')).toBeDefined()
       expect(texts.find(each => each.text === left && each.props.dimColor === true)).toBeDefined()
     })
 
@@ -359,11 +360,11 @@ for (const surface of SURFACES) {
       await clock.settle()
       const ui = await $.ui.mount(band(surface))
 
-      expect(await headTone(ui)).toBe('warning')
+      expect(await headTone(ui)).toBe('suggestion')
       await clock.advance(1000)
-      expect(await headTone(ui)).toBe('claude')
+      expect(await headTone(ui)).toBe('ide')
       await clock.advance(1000)
-      expect(await headTone(ui)).toBe('warning')
+      expect(await headTone(ui)).toBe('suggestion')
     })
 
     test('the pulse reads no status', async ($, on) => {

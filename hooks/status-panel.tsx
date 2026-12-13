@@ -22,16 +22,17 @@ const FLAT_BAR = '\u25ac'
 
 type CellLook = { glyph: string; color?: Color; isDim?: boolean }
 
+// The standard status tones: green done, blue at work, red blocked, gray stopped, dim not started.
+// Yellow stays for a run that waits for the person: a pause, or an interruption.
 const CELL_LOOKS: Record<CellState, CellLook> = {
-  done: { glyph: FLAT_BAR },
-  head: { glyph: FLAT_BAR, color: 'warning' },
+  done: { glyph: FLAT_BAR, color: 'success' },
+  head: { glyph: FLAT_BAR, color: 'suggestion' },
   blocked: { glyph: FLAT_BAR, color: 'error' },
+  stopped: { glyph: FLAT_BAR, color: 'inactive' },
   left: { glyph: FLAT_BAR, isDim: true },
 }
 // In the default terminal themes the dim tone is too close to the normal one, and a bar
 // with dim left cells looks full. A dash gives the left cells a shape of their own.
-// A live head alternates between these tones, indexed by relay.pulse. The theme has one yellow key.
-const LIVE_TONES: readonly [Color, Color] = ['warning', 'claude']
 const TERMINAL_LOOKS: Record<CellState, CellLook> = { ...CELL_LOOKS, left: { glyph: '-', isDim: true } }
 // With no color, tone tells nothing, so each state that the person must see has its own glyph.
 // The head looks like a done cell, and the word rail still names the stage.
@@ -39,8 +40,11 @@ const COLORLESS_LOOKS: Record<CellState, CellLook> = {
   done: { glyph: FLAT_BAR },
   head: { glyph: FLAT_BAR },
   blocked: { glyph: '!' },
+  stopped: { glyph: 'x' },
   left: { glyph: '-' },
 }
+// A live head alternates between two blues, indexed by relay.pulse: the tone of the head and a deeper one.
+const LIVE_TONES: readonly [Color, Color] = ['suggestion', 'ide']
 
 type CellRun = { state: CellState; isLive: boolean; count: number }
 

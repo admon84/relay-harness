@@ -35,12 +35,14 @@ export type RunEvent =
   | { type: 'turnEnded'; reason: 'answer' | 'aborted' | 'refusal' | 'error'; left: number }
   | { type: 'dismissed' }
 
-export type CellState = 'done' | 'head' | 'blocked' | 'left'
+export type CellState = 'done' | 'head' | 'blocked' | 'stopped' | 'left'
+// What the head of an item shows: an agent at work, a pause between two stages, or a run that ended.
+export type HeadActivity = 'live' | 'steady' | 'stopped'
 export type Cell = { state: CellState; isLive?: boolean } // a live head pulses while an agent works on its item
 
 export type TextSegment = {
   text: string
-  color?: 'success' | 'error' | 'warning'
+  color?: 'success' | 'error' | 'warning' | 'suggestion' | 'inactive'
   isDim?: boolean
   isBold?: boolean
 }
@@ -214,14 +216,14 @@ const SEPARATOR = ' \u00b7 '
 const cellsOf = (state: CellState, count: number): Cell[] => Array.from({ length: count }, () => ({ state }))
 
 // When one cell stands for several items, the state that most needs attention wins.
-const QUEUE_CELL_PRIORITY: readonly CellState[] = ['head', 'blocked', 'left', 'done']
+const QUEUE_CELL_PRIORITY: readonly CellState[] = ['head', 'blocked', 'stopped', 'left', 'done']
 
 /** The 8 cells of the queue. Each item of the run gets an equal share, at least one cell while it fits. */
 export function queueBar(counts: QueueCounts): Cell[] {
   const states: CellState[] = [
     ...Array<CellState>(counts.done).fill('done'),
     ...Array<CellState>(counts.blocked).fill('blocked'),
-    ...Array<CellState>(counts.stopped).fill('left'),
+    ...Array<CellState>(counts.stopped).fill('stopped'),
     ...Array<CellState>(counts.working).fill('head'),
     ...Array<CellState>(counts.left).fill('left'),
   ]
@@ -271,9 +273,11 @@ function progressStages(stages: readonly RelayStageEntry[]): RelayStageEntry[] {
   return stages.filter((entry, index) => entry.round === undefined && stages[index + 1]?.round === undefined)
 }
 
-/** The 8 cells of one item, from its stages. `isLive` is true while an agent works on the item. */
-export function itemBar(item: RelayItem, isLive = false): Cell[] {
+/** The 8 cells of one item, from its stages. */
+export function itemBar(item: RelayItem, activity: HeadActivity = 'steady'): Cell[] {
   if (item.stages.length === 0) return cellsOf('left', BAR_CELLS)
+  // `--stop-after` ends the timeline early. The item is not done, so its bar must not read as done.
+  if (item.status !== 'done' && item.next?.stage === 'stop') return cellsOf('stopped', BAR_CELLS)
 
   const counted = progressStages(item.stages)
   const done = counted.filter(entry => entry.state === 'done').length
@@ -282,7 +286,9 @@ export function itemBar(item: RelayItem, isLive = false): Cell[] {
     ? null
     : isBlocked(item)
       ? { state: 'blocked' }
-      : { state: 'head', ...(isLive && { isLive }) }
+      : activity === 'stopped'
+        ? { state: 'stopped' }
+        : { state: 'head', ...(activity === 'live' && { isLive: true }) }
 
   return progressCells(done, counted.length, head)
 }
@@ -306,13 +312,14 @@ export function wordRail(run: RelayRun, item: RelayItem, maxRounds: number): Tex
   const next = item.stages[nextIndex]
   if (!next) {
     if (item.status === 'done') return [{ text: 'done', color: 'success' }]
-    return [{ text: (item.next?.stage === 'stop' && item.next.reason) || stageName(item.status) }]
+    if (item.next?.stage === 'stop') return [{ text: item.next.reason || 'stopped', color: 'inactive' }]
+    return [{ text: stageName(item.status) }]
   }
-  if (run.phase !== 'running') return [{ text: `stopped during ${railName(next, maxRounds)}` }]
+  if (run.phase !== 'running') return [{ text: `stopped during ${railName(next, maxRounds)}`, color: 'inactive' }]
 
   const later = item.stages.slice(nextIndex + 1, nextIndex + RAIL_LENGTH)
   return [
-    { text: railName(next, maxRounds), color: 'warning', isBold: true },
+    { text: railName(next, maxRounds), color: 'suggestion', isBold: true },
     ...later.flatMap(entry => [RAIL_SEPARATOR, { text: railName(entry, maxRounds), isDim: true }]),
   ]
 }
@@ -328,9 +335,10 @@ function itemRow(run: RelayRun, item: RelayItem, rail: readonly TextSegment[], r
   const padding = ' '.repeat(railWidth - widthOf(rail))
   // Any agent of the item counts, not only the agent of the current stage: the stages come from a
   // status read that can lag 5 seconds behind the agent events.
-  const isLive = run.phase === 'running' && run.agents.some(agent => agent.itemId === item.id)
+  const isWorkedOn = run.agents.some(agent => agent.itemId === item.id)
+  const activity: HeadActivity = run.phase !== 'running' ? 'stopped' : isWorkedOn ? 'live' : 'steady'
 
-  return labelled('item', { cells: itemBar(item, isLive) }, { text: GAP }, ...rail, { text: padding + GAP }, { text: item.title })
+  return labelled('item', { cells: itemBar(item, activity) }, { text: GAP }, ...rail, { text: padding + GAP }, { text: item.title })
 }
 
 /**

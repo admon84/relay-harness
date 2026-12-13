@@ -60,7 +60,7 @@ const ended = (reason: 'answer' | 'aborted' | 'refusal' | 'error', left = 0): Ru
 })
 
 // A bar shows as the key of the mockups in docs/status-flat-bar-plan.md, so that a row reads like the design.
-const KEYS: Record<CellState, string> = { done: '#', head: '+', blocked: '!', left: '.' }
+const KEYS: Record<CellState, string> = { done: '#', head: '+', blocked: '!', stopped: 'x', left: '.' }
 const barOf = (cells: readonly Cell[]) => cells.map(cell => KEYS[cell.state]).join('')
 const textOf = (row: Row) => row.map(segment => ('cells' in segment ? barOf(segment.cells) : segment.text)).join('')
 
@@ -169,7 +169,7 @@ describe('queue counts', () => {
   test('ended items split by outcome, and the current one counts once', () => {
     const counts = queueCounts(status([...earlier, item('in_progress')], 1), null)
     expect(counts).toEqual({ done: 1, blocked: 1, stopped: 1, working: 1, left: 1, total: 5 })
-    expect(barOf(queueBar(counts))).toBe('##!!.++.')
+    expect(barOf(queueBar(counts))).toBe('##!!x++.')
   })
 
   test('items that work at the same time count as working', () => {
@@ -204,14 +204,14 @@ describe('item bar', () => {
     expect(barOf(itemBar(progress(15, 16)))).toBe('#######+')
   })
 
-  test('a finished item has 8 done cells and no head', () => {
+  test('a done item has 8 done cells, and an item that --stop-after ended has 8 stopped cells', () => {
     const done = item('done', { next: { stage: 'finish', reason: null }, stages: [stage('impl', 'done')] })
     const stopped = item('in_progress', {
       next: { stage: 'stop', reason: 'stopped after impl' },
       stages: [stage('plan', 'done'), stage('impl', 'done')],
     })
     expect(barOf(itemBar(done))).toBe('########')
-    expect(barOf(itemBar(stopped))).toBe('########')
+    expect(barOf(itemBar(stopped))).toBe('xxxxxxxx')
   })
 
   test('a blocked item has a red head', () => {
@@ -273,7 +273,7 @@ describe('queue bar', () => {
     expect(barOf(queueBar(counts({ working: 1, left: 2 })))).toBe('+++.....')
     expect(barOf(queueBar(counts({ working: 2, left: 1 })))).toBe('++++++..')
     expect(barOf(queueBar(counts({ done: 1, working: 2, left: 1 })))).toBe('##++++..')
-    expect(barOf(queueBar(counts({ done: 1, blocked: 1, stopped: 1, working: 1, left: 1 })))).toBe('##!!.++.')
+    expect(barOf(queueBar(counts({ done: 1, blocked: 1, stopped: 1, working: 1, left: 1 })))).toBe('##!!x++.')
   })
 
   test('an empty queue has 8 left cells', () => {
@@ -318,9 +318,9 @@ describe('word rail', () => {
     expect(railOf(fixing)).toBe('fix 1/2 \u203a test guide')
   })
 
-  test('the current stage is bold yellow, and the next stages and the separators are dim', () => {
+  test('the current stage is bold blue, and the next stages and the separators are dim', () => {
     const [current, ...rest] = wordRail(running, at(4), 2)
-    expect(current).toEqual({ text: 'test guide', color: 'warning', isBold: true })
+    expect(current).toEqual({ text: 'test guide', color: 'suggestion', isBold: true })
     expect(rest).toEqual([
       { text: ' \u203a ', isDim: true },
       { text: 'retro', isDim: true },
@@ -338,8 +338,10 @@ describe('word rail', () => {
     expect(railOf(item('queued', { next: null, stages: [] }))).toBe('queued')
   })
 
-  test('an interrupted run says where it stopped', () => {
-    expect(railOf(at(2), apply(started, agent(), ended('aborted'))!)).toBe('stopped during review')
+  test('an interrupted run says where it stopped, in gray', () => {
+    expect(wordRail(apply(started, agent(), ended('aborted'))!, at(2), 2)).toEqual([
+      { text: 'stopped during review', color: 'inactive' },
+    ])
   })
 })
 
@@ -453,6 +455,11 @@ describe('layout', () => {
 
   const liveCells = (run: RelayRun, value: RelayStatus) =>
     toView(run, value, null, 0).rows.map(row => row.flatMap(segment => ('cells' in segment ? segment.cells : [])).filter(cell => cell.isLive))
+
+  test('an interrupted run gives the head the stopped state', () => {
+    const interrupted = apply(started, agent(), ended('aborted'))!
+    expect(rowsOf(interrupted, status([item('in_progress')]))[1]).toBe(`item    ####x...  stopped during review  ${title}`)
+  })
 
   test('the head is live while an agent of its item runs', () => {
     const [header, row] = liveCells(running, status([item('in_progress')]))
