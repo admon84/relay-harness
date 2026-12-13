@@ -19,6 +19,7 @@ These parts are not tested on a real item:
 - the 0.8.0 changes to the stage prompts and the run skill
 - the 0.9.0 commit messages, and the review of a work-in-progress commit by its stored hash
 - the current layout of the status panel, in a terminal or in Claude Desktop
+- the 0.16.0 flat bar of the status panel during a real run. A probe without a run showed it in a terminal and in Desktop.
 - the project instructions of 0.10.0, and the status panel during their steps
 - the parts of the parallel run of 0.11.0 that the real runs did not reach: a fix round and the usage brake
 - the parts of the item options of 0.12.0 that the real test did not reach: a retro that reads an earlier item of its group, a bad option, and a blocked item in a group

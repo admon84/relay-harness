@@ -345,24 +345,30 @@ To stop an unattended run early, start Claude Code in the same project root and 
 A panel above the prompt shows the progress of `/relay:run`. The labels are dim, and the values are bright:
 
 ```
-Relay   ●●○○○        task 2/5
-stage   ●●●○○○       review
-title   Add retry backoff to the fetch client
-agent   reviewer · sonnet · 4 min
+Relay   ▬▬▬▬----  task 2/5
+item    ▬▬▬▬----  review › quality › test guide  Add retry backoff to the fetch client
 ```
 
-The first row has one mark for each item of this run, then the state of the queue. The `stage` row has one mark for each stage of the current item, then the name of the current stage.
+The first row has a bar of 8 cells for the run, then the state of the queue. Each item of the run gets an equal share of the cells. If a run has more than 8 items, one cell stands for several items, and it shows the state that needs the most attention.
 
-| Mark | Color | Meaning |
+Each active item has one row: a bar of 8 cells, the word rail, and the title. The bar fills with the share of the stages that are done. A fix round does not move the bar. The word rail names the current stage in bold yellow, then the next two stages, dim. A round shows as `fix 1/2`. A blocked item shows `blocked at <stage>` in red, and a done item shows `done` in green.
+
+Every cell has the same glyph. Only the tone changes:
+
+| Cell | Look | Meaning |
 |---|---|---|
-| `●` | Green | Item or stage done |
-| `●` | Yellow | Current item or stage |
-| `●` | Red | Blocked item, or failed stage |
-| `○` | Gray | Not finished: waiting, skipped, or stopped with `--stop-after` |
+| Done | `▬` in the normal text color | Item or stage done |
+| Head | `▬` in yellow | Current stage, or an item at work |
+| Blocked | `▬` in red | Blocked item |
+| Left | `▬` dim in Desktop, `-` dim in a terminal | Not done yet, or stopped with `--stop-after` |
+
+In a terminal with no color, from `NO_COLOR` or `--no-color`, a blocked cell is `!`. The head then looks like a done cell, and the word rail still names the stage.
+
+After an agent works on an item for 5 minutes, the rail shows its time, for example `· 7 min`. An agent that works for no item, such as the scheduler, shows in the first row, for example `starting · scheduler`.
 
 Relay also sends a notification when an item becomes blocked, and when the run ends. It uses your notification channel and your `Notification` hooks, so Relay keeps no address and no token. If your notifications are off, you get none. In `claude -p` there is no terminal, so only your `Notification` hooks run. To get an alert on a phone, add such a hook to your own settings.
 
-If a run has more than 20 items, each item mark stands for more than one item. A failed review adds stages, so the stage count can grow. If an item is blocked, the `see` row gives the file with the question. After the run, the panel shows a summary. To clear it, press Dismiss or send a prompt.
+If an item is blocked, the `see` row gives the file with the question. After the run, the panel shows a summary. To clear it, press Dismiss or send a prompt.
 
 ## What a run does
 

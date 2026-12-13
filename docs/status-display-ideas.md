@@ -284,6 +284,12 @@ The glyphs `█ ░ ▓ ▄ ▌ ▬ ■ □` are in WGL4. The eighth block `▍`
 | X3 | Does `Text` take a background color, and do the terminal and Desktop agree? | Needed for a pill that marks the current stage. Read the type definitions, then draw one. |
 | X4 | Does a 1-second render timer keep the band steady? | Idea 5. Draw a counter on the band for a minute. |
 
+Results, from the probe on the branch `probe/flat-bar`, 2026-12-13:
+
+- X1: the circles as text kept one size in Desktop. The image was the cause, and 0.16.0 removed it.
+- X2: `▬` drew at one height in each font. The dim tone was too close to the normal tone in a terminal, so a terminal draws left cells as `-`. The second yellow of the pulse is `claude`.
+- X4: not run yet.
+
 ## Suggested next step
 
 Run X1 and X2 first, because they decide whether the flat bar draws well. Then build the chosen direction: the flat bar with a live head, the word rail, and one row for each item. The view model gives each cell a state, and the render code maps each state to a tone, so a change of glyph or tone touches one table. Build the pulse last, after X4, because it is the only part that needs a timer.

@@ -40,7 +40,7 @@ Each finished item is one commit on a run branch, `relay/run-<date>-<n>`. Review
 
 ## Status panel
 
-During `/relay:run`, a band above the prompt shows the queue progress, the stages of the current item, and the running agent. After the run, it shows a summary until you press Dismiss or send a prompt.
+During `/relay:run`, a band above the prompt shows the queue progress, and a bar and the current stage for each active item. After the run, it shows a summary until you press Dismiss or send a prompt.
 
 ## More
 

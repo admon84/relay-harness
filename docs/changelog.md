@@ -2,6 +2,18 @@
 
 Record each change to a prompt, and why. Start each entry with the plugin version and the date.
 
+## 0.16.0 - 2026-12-13 (status flat bar, not released)
+
+This change has no prompt change. The hook tests cover it, and no real run showed it. The plan is in `docs/status-flat-bar-plan.md`.
+
+- The status band draws a flat bar of 8 cells for each item, with the word rail and the title on the same row. The circles differed in size, and the rows did not line up.
+- The header bar gives each item of the run an equal share of 8 cells.
+- A fix round and the review that it answers do not count toward a bar, so a bar never moves back.
+- The agent row and the SVG of the marks are gone. A probe showed that the image caused the different sizes.
+- A terminal draws left cells as `-`, because its dim tone was too close to the normal tone. A terminal with no color also draws a blocked cell as `!`.
+- After 5 minutes, the rail shows how long the agent of the item works. The header names an agent that works for no item, such as the scheduler.
+- Raised the plugin version to 0.16.0.
+
 ## 0.15.0 - 2026-12-11 (prompt proposals, not released)
 
 No real run used these changes. The reasons come from the evidence in the proposals.
