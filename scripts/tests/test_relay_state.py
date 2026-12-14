@@ -636,6 +636,16 @@ class ListSectionTests(unittest.TestCase):
             )
             self.assertEqual(hs.read_list_section(path, "Prompt proposals"), ["first", "second"])
 
+    def test_automation_proposals_are_not_prompt_proposals(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "07-retro.md"
+            path.write_text(
+                "# Retro\n\n## Automation proposals\n\n- add a clippy script\n\n## Prompt proposals\n\n- first\n"
+                "\n## Automation proposals\n\n- add a test\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(hs.read_list_section(path, "Prompt proposals"), ["first"])
+
     def test_missing_file_or_heading_gives_no_items(self):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name) / "07-retro.md"

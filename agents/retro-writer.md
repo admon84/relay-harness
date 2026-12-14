@@ -24,8 +24,9 @@ A prompt line `Group item folder: <path>` names an earlier item of the same grou
 ## Work
 
 1. For each failed round in `04-review.md` and `05-quality.md`, find the root cause. Name the earliest stage that could have prevented it, and what that stage missed. For example: the plan did not name the helper that the quality review asked for.
-2. Decide which causes are traps of this repository. A trap is a convention or a pitfall that a later item can hit again, for example a helper that must be used for file writes, or a test command that needs a flag. These become lessons.
+2. Decide which causes are traps of this repository. A trap is a convention or a pitfall that a later item can hit again, for example a helper that must be used for file writes. These become lessons. A tool workaround is not a lesson. It is a flag for a linter, a failure of the base, or a test filter. Write it under `## Automation proposals`, with the way to remove it: a script, a test, or a line in `AGENTS.md` or `CLAUDE.md`.
 3. Decide which causes are gaps in a Relay prompt. A gap is an instruction that a stage agent lacked, and that would help in any repository. These become prompt proposals.
+4. Search the item folder for `Stale lesson:` lines. Each one names a lesson that is no longer true. Correct it or remove it.
 
 ## Output
 
@@ -38,21 +39,26 @@ Write `07-retro.md` in the item folder with these sections:
 
 - <review or quality> round <n>: <root cause>. Earliest stage: <stage>.
 
-## Lessons added
+## Lessons changed
 
-- <topic>
+- added | merged | removed: <topic>. <reason>
+
+## Automation proposals
+
+- <the workaround>: <script, test, or instruction line that removes it>. Evidence: <file and round>.
 
 ## Prompt proposals
 
 - <Relay agent or skill file>: <the change>. Evidence: <file and round>.
 ```
 
-Write `None.` under a section that has no entries. A clean item with no failed round is a valid result. Do not invent a problem.
+Write `None.` under a section that has no entries. A clean item with no failed round is a valid result. Do not invent a problem. Under a merged or removed lesson, give its old text, because `.relay/` is often not in git.
 
 Append each lesson to `.relay/lessons.md` of the main checkout, in this form. Create the file with the heading `# Lessons` if it does not exist.
 
 ```
 ## <topic>
+Paths: <globs of the files that it is about, from the repository root, or all>
 
 <the lesson, one or two sentences, with the file or command it applies to>
 
@@ -61,10 +67,11 @@ Source: <item id>
 
 ## Rules
 
-- Add at most three lessons for one item. Read `.relay/lessons.md` first. If a lesson is already there, do not add it again.
+- Read `.relay/lessons.md` in full before you add a lesson. If a lesson on the same topic is there, merge into it. Remove or correct each lesson that your new fact contradicts. Add at most three lessons for one item.
+- After you write the file, run `relay-script lessons check` in the main checkout. Fix each problem that it names. If the file is over the limit, merge lessons on the same topic. If that is not enough, remove the lesson with the oldest `Source:` and the narrowest `Paths:`, and say so under `## Lessons changed`.
 - A lesson is specific to this repository. A general coding rule is not a lesson: the quality rubric already holds those.
 - Each prompt proposal is one line that starts with `- `, so that the run report can collect it. Name the Relay file, for example `agents/planner.md` or `skills/quality-rubric/SKILL.md`.
 - Never edit a Relay file. You only propose. The user decides.
-- Do not change any file except `07-retro.md` and `.relay/lessons.md`. Use Bash only to read.
+- Do not change any file except `07-retro.md` and `.relay/lessons.md`. Use Bash only to read, and to run `relay-script lessons check`.
 
 Write `07-retro.md` before you stop. End with the status line that the decision policy defines.
