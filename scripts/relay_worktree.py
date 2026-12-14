@@ -57,7 +57,7 @@ class WorktreeError(Exception):
 class Record:
     base: str  # the commit that the item commits start after
     moved: bool = False  # the run branch moved since the item started, so the result needs a test
-    ready: bool = False  # the included files are copied and the setup command passed
+    ready: bool = False  # the included files are copied, the submodules are there, and the setup command passed
     prepared: str = ""  # the item branch commit that `prepare` moved onto the run branch
 
 
@@ -264,6 +264,41 @@ def _run_setup(root: Path, path: Path) -> None:
         raise _failure(f"setup_command in {path}", result)
 
 
+def _submodules(path: Path) -> dict[str, str]:
+    """The path of each submodule that `.gitmodules` of a worktree names, by submodule name."""
+    if not (path / ".gitmodules").is_file():
+        return {}
+    lines = _git(path, "config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$", allow=(1,))
+    names = {}
+    for line in lines.stdout.splitlines():
+        key, _, where = line.partition(" ")
+        names[key.removeprefix("submodule.").removesuffix(".path")] = where
+    return names
+
+
+def _init_submodules(root: Path, path: Path) -> None:
+    """Fill the submodule folders of a new worktree, because `git worktree add` leaves them empty.
+
+    A submodule that the main checkout has is the source, so that the work needs no network.
+    `protocol.file.allow` is for that local source only.
+    """
+    for name, where in _submodules(path).items():
+        source = root / where
+        local = ["-c", f"submodule.{name}.url={source.as_posix()}"] if (source / ".git").exists() else []
+        _git(path, "-c", "protocol.file.allow=always", *local, "submodule", "update", "--init", "--", where)
+
+
+def _require_removable(path: Path) -> None:
+    """Refuse a worktree with uncommitted work, as `git worktree remove` does without `--force`.
+
+    Git refuses every worktree that has had a submodule, even a clean one. Files that a build
+    leaves inside a submodule are not work of the item, so they are ignored here.
+    """
+    changes = _git_line(path, "status", "--porcelain", "--ignore-submodules=dirty")
+    if changes:
+        raise WorktreeError(f"{path} has uncommitted work, so it is not removed:\n{changes}")
+
+
 def _add_worktree(root: Path, path: Path, item_id: str, run_id: str, tip: str, base: str | None = None) -> None:
     if path.exists():
         raise WorktreeError(f"{path} exists and is not a worktree")
@@ -333,6 +368,7 @@ def create(root: Path, item_id: str, run_id: str, run_branch: str) -> dict:
         record = _follow_tip(path, record, tip)
     else:
         _copy_included(root, path)
+        _init_submodules(root, path)
         _run_setup(root, path)
         _write_record(path, replace(record, ready=True))
     return {"outcome": "ready", "path": str(path), "branch": branch, "base": record.base, **review}
@@ -625,8 +661,11 @@ def close(root: Path, item_id: str, run_branch: str) -> dict:
 def remove(root: Path, item_id: str) -> dict:
     """Remove the worktree and keep the branch. Git refuses if the worktree holds uncommitted work."""
     path = _require_worktree(root, item_id)
+    forced = ("--force",) if _submodules(path) else ()
+    if forced:
+        _require_removable(path)
     try:
-        _git(root, "worktree", "remove", str(path))
+        _git(root, "worktree", "remove", *forced, str(path))
     except WorktreeError as error:
         if path in _registered_worktrees(root):
             raise  # git refused and changed nothing

@@ -10,6 +10,10 @@ No real run used these changes. The evidence is `.relay/lessons.md` and the retr
 - The planner states a size or a zoom value through the constant of the repository. One item in 0xDC lost a refactor round to a literal that a user tunes by hand.
 - The planner has one rule for old assertions on changed output. It replaces the rule from 0.8.0, because the new rule says the same with a ban on the criterion.
 - The reviewer judges a tool criterion by the changed lines, and writes a `note` that the criterion was wrong. The baseline of the implementer does not cover this. It runs only the test commands of the proof command, and the criteria exist before it runs.
+- A new worktree now holds the files of the git submodules of the project. `git worktree add` leaves them empty, so a build that needs one failed, and each agent set an environment variable by hand. Relay fills them from the submodule of the main folder, with no network. A project with no submodules runs no new command.
+- `WORKTREE remove` now works for a worktree with a submodule. Git refuses to remove any such worktree, even a clean one. Relay checks for uncommitted work itself first, and ignores files that a build leaves inside a submodule.
+- The setup command was a possible fix, but each project would write its own. The same git refusal also breaks the removal after it.
+- Not tested with a real model or the real CascLib of 0xDC. The tests use a small repository with one submodule. Nested submodules are not filled.
 - Raised the plugin version to 0.17.0.
 
 ## 0.16.0 - 2026-12-13 (status flat bar, not released)

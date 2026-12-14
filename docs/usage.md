@@ -77,6 +77,8 @@ A new worktree holds only the files that git tracks. It does not have your `.env
 }
 ```
 
+If the project has git submodules, Relay fills them in each new worktree before the setup command runs. It clones from the submodule of your main folder, so it needs no network. If your main folder has not initialized a submodule, Relay uses the URL in `.gitmodules`. A project with no submodules is not affected.
+
 Relay never copies a secret file that you did not list. Your commit hooks also run in the worktree. If a hook needs installed packages, the setup command must install them.
 
 ## Parallel runs

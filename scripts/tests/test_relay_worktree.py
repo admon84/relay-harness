@@ -802,5 +802,74 @@ class GroupTests(RepositoryTest):
         self.assertEqual(self.git("status", "--porcelain", "--", ".", ":(exclude).relay", ":(exclude)QUEUE.md"), "")
 
 
+class SubmoduleTests(RepositoryTest):
+    """A repository with one submodule that the main checkout has initialized."""
+
+    def setUp(self):
+        super().setUp()
+        self.library = self.root.parent / "library"
+        self.library.mkdir()
+        self.git("init", "-q", "-b", "main", cwd=self.library)
+        self.write("lib.txt", "library\n", self.library)
+        self.commit("Library", cwd=self.library)
+        self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(self.library), "vendor/lib")
+        self.commit("Add the submodule")
+
+    def hide_library(self):
+        """Move the original away, so that only the submodule of the main checkout can serve a clone."""
+        self.library.rename(self.library.with_name("library-away"))
+
+    def test_a_new_worktree_holds_the_files_of_the_submodule_without_the_original(self):
+        self.hide_library()
+        path = self.start_item()
+        self.assertEqual((path / "vendor" / "lib" / "lib.txt").read_text(encoding="utf-8"), "library\n")
+
+    def test_a_failed_submodule_init_runs_again_on_the_next_call(self):
+        self.hide_library()
+        main_copy = self.root / "vendor" / "lib" / ".git"
+        main_copy.rename(main_copy.with_name(".git-away"))
+        with self.assertRaises(wt.WorktreeError):
+            self.start_item()
+        main_copy.with_name(".git-away").rename(main_copy)
+        path = self.start_item()
+        self.assertTrue((path / "vendor" / "lib" / "lib.txt").exists())
+
+    def test_a_repository_without_submodules_runs_no_submodule_command(self):
+        with patch.object(wt, "_git") as git:
+            wt._init_submodules(self.root, self.root / "empty")
+        git.assert_not_called()
+
+    def test_remove_takes_a_clean_worktree_with_a_submodule(self):
+        path = self.start_item()
+        self.write("build.out", "output\n", path / "vendor" / "lib")
+        wt.remove(self.root, ITEM)
+        self.assertFalse(path.exists())
+
+    def test_remove_keeps_a_worktree_with_a_changed_file(self):
+        path = self.start_item()
+        self.write("new.txt", "work\n", path)
+        with self.assertRaises(wt.WorktreeError):
+            wt.remove(self.root, ITEM)
+        self.assertTrue((path / "new.txt").exists())
+
+    def test_remove_keeps_a_worktree_with_a_submodule_on_another_commit(self):
+        path = self.start_item()
+        inside = path / "vendor" / "lib"
+        self.write("more.txt", "more\n", inside)
+        self.commit("Change the library", cwd=inside)
+        with self.assertRaises(wt.WorktreeError):
+            wt.remove(self.root, ITEM)
+        self.assertTrue(path.exists())
+
+    def test_an_item_with_a_submodule_lands_with_its_own_files_only(self):
+        path = self.start_item()
+        self.write("build.out", "output\n", path / "vendor" / "lib")
+        self.write("new.txt", "work\n", path)
+        self.land()
+        changed = self.changed_in_head()
+        self.assertIn("new.txt", changed)
+        self.assertFalse([name for name in changed if name.startswith("vendor")])
+
+
 if __name__ == "__main__":
     unittest.main()
