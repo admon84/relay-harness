@@ -59,6 +59,12 @@ class RelayScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), {})
 
+    def test_runs_the_lessons_script(self):
+        result = self.run_wrapper("lessons", "check")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("0 lessons", result.stdout)
+
     def test_rejects_an_unknown_script(self):
         result = self.run_wrapper("other")
 

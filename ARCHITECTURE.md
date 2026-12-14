@@ -76,6 +76,7 @@ Scripts:
 - `relay_git.py` answers branch questions for more than one script.
 - `relay_instructions.py` reads the project steps and rejects a bad heading.
 - `relay_proposals.py` keeps the proposal list.
+- `relay_lessons.py` picks the lessons that match the files of an item, and checks the lessons file and its size limit.
 
 Hooks:
 

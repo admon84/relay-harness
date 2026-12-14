@@ -14,6 +14,7 @@ No real run used these changes. The evidence is `.relay/lessons.md` and the retr
 - `WORKTREE remove` now works for a worktree with a submodule. Git refuses to remove any such worktree, even a clean one. Relay checks for uncommitted work itself first, and ignores files that a build leaves inside a submodule.
 - The setup command was a possible fix, but each project would write its own. The same git refusal also breaks the removal after it.
 - Not tested with a real model or the real CascLib of 0xDC. The tests use a small repository with one submodule. Nested submodules are not filled.
+- New script `relay_lessons.py`, called as `relay-script lessons`. A lesson has a line `Paths: <globs>` or `Paths: all`. `select` prints only the lessons that match some files. `check` fails for a lesson with no tag or no source, a title twice, or a file over 250 lines. A lesson with no tag counts as `all`, so an old file works before it is tagged. No prompt uses it yet. The script has unit tests.
 - Raised the plugin version to 0.17.0.
 
 ## 0.16.0 - 2026-12-13 (status flat bar, not released)
