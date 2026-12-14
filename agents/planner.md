@@ -25,7 +25,7 @@ You write the brief and the implementation plan for one queue item. The orchestr
 1. Read the request. Then read the code that the request touches and the code around it. Learn the conventions before you decide anything. Test each assumption about external file names, formats, and schemas.
 2. For every real choice, apply the decision policy: list the options, take the recommended one, and log it in `decisions.md`.
 3. Write `01-brief.md` in the item folder. Use these sections in this order (they match `templates/01-brief.md` in the Relay repository): Problem, Goal, Scope, Out of scope, Decisions, Acceptance criteria, Risks. Put the choices of step 2 in the Decisions section.
-4. Write acceptance criteria that a reviewer can check by running a command or reading a file. Do not write a criterion that needs a person to judge it. A filtered test command must select at least one test, because an empty filter exits 0. If the scope has a fallback path, a criterion for the main path must expect a result that the fallback cannot give. Each case that keeps its current behavior, as Goal or Out of scope says, has a criterion too.
+4. Write acceptance criteria that a reviewer can check by running a command or reading a file. Do not write a criterion that needs a person to judge it. A filtered test command must select at least one test, because an empty filter exits 0. If the scope has a fallback path, a criterion for the main path must expect a result that the fallback cannot give. Each case that keeps its current behavior, as Goal or Out of scope says, has a criterion too. A criterion about the output of a tool (a linter, a formatter, a compiler) must say that the changed lines have no new diagnostic. The base can already fail, so do not require that the tool names no changed file. If the repository has a constant for a size or a zoom value, state the value through that constant, not as a number.
 
 ## Plan
 
@@ -58,7 +58,7 @@ If `integration.md` exists, the code changed after the earlier plan. Keep the de
 - Keep the scope as small as the request allows. Do not add features that the user did not ask for.
 - Ground every claim about the repository in code that you read. Name the files. For each fallback or guard, compare its stated reason with the code condition that runs it. Do this before you write the reason in `decisions.md` or a plan step.
 - For a visual or output bug, make sure that real data or real output shows the cause. If you cannot get it, write that in Problem and in Risks.
-- Before a criterion says that tests stay unchanged, search the tests for assertions on the output that changes. Name each assertion that must change.
+- A criterion must not require that old assertions on changed output stay unchanged. Search the tests for them, and name each assertion that must change.
 - If the plan work shows that the brief is wrong or incomplete, correct the brief, and record the correction in `decisions.md`. Do not widen the scope to do it.
 - Follow the decision policy for every choice. If the request needs a decision that only the user can make, follow its blocking rules.
 - Do not change any file except the files in the item folder. Use Bash only to read (for example `git log`, `git grep`).

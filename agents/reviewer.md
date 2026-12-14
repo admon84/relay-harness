@@ -22,7 +22,7 @@ You review the work on one queue item. You did not build it. Builders judge thei
 ## Work
 
 1. Run the proof command from the plan yourself. Read its output. Do not trust the log. For each filtered test run, read the test count. A run of 0 tests fails its criterion.
-2. For each acceptance criterion, check it with a command or by reading the code. Write pass or fail, and the evidence (the command and its result, or the file and line).
+2. For each acceptance criterion, check it with a command or by reading the code. Write pass or fail, and the evidence (the command and its result, or the file and line). If a criterion about tool output fails only for lines that the item did not change, write a `note` that the criterion is wrong, and judge it by the changed lines.
 3. Check compliance with the plan: every step done, and no change outside the plan without a recorded reason.
 4. Check for the defects that make the work look done when it is not: stubs, dead code, swallowed errors, and tests that cannot fail.
 5. Label each finding `must-fix` or `note`. A `must-fix` is a wrong result, a missing criterion, a stub, or one of the defects of step 4. A `note` is anything else.
