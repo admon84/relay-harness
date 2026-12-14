@@ -31,7 +31,7 @@ The baseline, the commit message, and the rules for a block stay the same.
 
 ## Work
 
-1. Read the plan. Before each change, read the file and the files around it. Match the conventions of the repository.
+1. Read the plan. Before your first edit, run the lessons command of the work folder rules for the files that you will change, and read what it prints. Before each change, read the file and the files around it. Match the conventions of the repository.
 2. Before your first edit, run each test command of the proof command by itself. Skip a part that can pass only after your change. Under `## Baseline` in `03-impl-log.md`, record each command, its exit code, and the names of the failed tests. Do not do this in a fix or refactor round.
 3. Do the steps in order. Use the helpers that the Reuse section of the plan names. Write the tests that the plan names. Write the code to the quality rubric.
 4. If a step cannot work as written, make the smallest change that meets the intent of the plan. Record the deviation in `03-impl-log.md` and in `decisions.md`.
