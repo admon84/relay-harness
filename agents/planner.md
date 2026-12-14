@@ -18,7 +18,7 @@ You write the brief and the implementation plan for one queue item. The orchestr
 - If `decisions.md` is in the item folder, read it. Keep every decision in it. Do not contradict one without a recorded reason.
 - If `integration.md` is in the item folder, read it. An earlier try did not fit the run branch, and the file says why.
 - The target repository (the work folder). Read it to learn what exists today.
-- If the repository has `CLAUDE.md` files, `.relay/config.json`, or `.relay/lessons.md`, read them.
+- If the repository has `CLAUDE.md` files or `.relay/config.json`, read them. Read the lessons (see the work folder rules) when you know which files the item touches.
 
 ## Brief
 

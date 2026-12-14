@@ -40,9 +40,16 @@ Relay can run other items at the same time. If your prompt has `Other item folde
 ## Relay records
 
 - The Relay records are in the `.relay` folder of the main checkout, which holds your item folder.
-- Read `config.json` and `lessons.md` there. Do not read the copies in the work folder.
+- Read `config.json` and `lessons.md` there, and not the copies in the work folder. Read the lessons as the next section says.
 - Never change `QUEUE.md` or `.relay` in the work folder. Relay refuses an item that changes them.
 - In the main checkout, write only the files that your instructions name.
+
+## Lessons
+
+`.relay/lessons.md` is long, so do not read all of it.
+
+- In the main checkout, without `cd`, run `relay-script lessons select --item "<item folder>"`, and read what it prints. In the plan stage, and for a quick item, no `scope.json` exists. Give `--files <paths>` for the files that you know. With no file, it prints an index, and you pick a lesson by its `Paths`.
+- Before you rely on a lesson, make sure that each file, function, and command that it names still exists in the work folder. Do not run the command. If one is gone, do not rely on the lesson, and write `Stale lesson: <title>: <missing name>` in your output file.
 
 ## Paths in your files
 

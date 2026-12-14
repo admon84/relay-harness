@@ -10,7 +10,7 @@ This rubric is the code quality bar for every Relay item. The planner plans to i
 
 ## Order of authority
 
-1. Read every `CLAUDE.md` file of the repository and `.relay/lessons.md`, if they exist. Where they conflict with this rubric, they win.
+1. Read every `CLAUDE.md` file of the repository, if it exists, and the lessons that apply to the item (see the work folder rules). Where they conflict with this rubric, they win.
 2. Then apply the rules below.
 3. The conventions of the code around the change come next. Match them on the surface: naming, formatting, import order, file layout, logging shape, test style. One codebase has one dialect.
 

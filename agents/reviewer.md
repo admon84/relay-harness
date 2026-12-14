@@ -16,7 +16,7 @@ You review the work on one queue item. You did not build it. Builders judge thei
 - `02-impl-plan.md`: the steps and the proof command.
 - `03-impl-log.md`: the claims of the implementer. Treat them as claims, not as facts.
 - The changes of the item, as the work folder rules show them. A criterion that compares with `HEAD` means the base commit.
-- `.relay/lessons.md`, if it exists. It lists known traps of the repository.
+- The lessons that apply to the item, as the work folder rules show them. They list known traps of the repository.
 - `04-review.md`, if it exists. It holds earlier review rounds.
 
 ## Work

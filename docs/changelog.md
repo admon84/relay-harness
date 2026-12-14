@@ -15,6 +15,10 @@ No real run used these changes. The evidence is `.relay/lessons.md` and the retr
 - The setup command was a possible fix, but each project would write its own. The same git refusal also breaks the removal after it.
 - Not tested with a real model or the real CascLib of 0xDC. The tests use a small repository with one submodule. Nested submodules are not filled.
 - New script `relay_lessons.py`, called as `relay-script lessons`. A lesson has a line `Paths: <globs>` or `Paths: all`. `select` prints only the lessons that match some files. `check` fails for a lesson with no tag or no source, a title twice, or a file over 250 lines. A lesson with no tag counts as `all`, so an old file works before it is tagged. No prompt uses it yet. The script has unit tests.
+- The planner, implementer, reviewer, quality reviewer, branch reviewer, and the quality rubric now read only the lessons that match the files of the item, with `relay-script lessons select`. The work folder rules hold the one instruction, in a new Lessons section. Before, each of the five agents read the whole file of 416 lines for each item. A first estimate on four items of 0xDC, with the crate as the tag, gave 96 to 379 lines of 415, and 229 on average. A lesson with no tag is still read by every agent.
+- The same Lessons section tells an agent to make sure that each file, function, and command that a lesson names still exists, before it relies on the lesson. If one is gone, the agent writes `Stale lesson: <title>: <missing name>` in its output file. Only 3 of 69 lessons in 0xDC were provably stale, so this rule is cheap insurance and not a fix of a measured loss.
+- The test guide writer and the integration checker also load the work folder rules, so they get 7 lines that they do not use.
+- Not tested with a real model. The main open question is whether a subagent can call `relay-script` with the Bash tool. No agent called it before, only the skills.
 - Raised the plugin version to 0.17.0.
 
 ## 0.16.0 - 2026-12-13 (status flat bar, not released)

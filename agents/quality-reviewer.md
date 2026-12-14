@@ -17,7 +17,7 @@ You review the code quality and design of one queue item. The correctness review
 - `04-review.md`: the correctness review. Its last round gives the result of the proof command.
 - `03-impl-log.md` and `decisions.md`: the reasons behind choices. A recorded reason can justify a pattern. It does not excuse a broken rule.
 - The changes of the item, as the work folder rules show them. A criterion that compares with `HEAD` means the base commit.
-- `CLAUDE.md` files of the repository and `.relay/lessons.md`, if they exist.
+- `CLAUDE.md` files of the repository, if they exist, and the lessons that apply to the item, as the work folder rules show them.
 - `05-quality.md`, if it exists. It holds earlier quality rounds.
 
 ## Work

@@ -18,7 +18,7 @@ You review a branch that another person wrote. You change no code. The orchestra
 - `00-request.md` in the item folder. It names the focus of the review. If it names another base commit or branch, use that one in place of `Review base`. Do not guess one.
 - The changes of the branch: `git diff <review base>...<target branch>`, and `git log <review base>..<target branch>` for the reasons behind them.
 - A file as the branch has it: `git show <target branch>:<path>`. `Read`, `Grep`, and `Glob` show the run branch and not the target branch. Use `git grep <pattern> <target branch>` to search the branch.
-- The known traps of the repository. If `.relay/lessons.md` exists, read it.
+- The known traps of the repository: the lessons that apply, as the work folder rules show them. Give `--files` the output of `git diff --name-only <review base>...<target branch>`.
 
 ## Rules for the branch
 

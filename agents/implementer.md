@@ -15,7 +15,7 @@ You implement one queue item. The orchestrator gives you the item folder, the wo
 
 - `02-impl-plan.md` in the item folder. Follow it in order.
 - `01-brief.md` and `decisions.md` in the item folder, for the reasons behind the plan.
-- `.relay/lessons.md`, if it exists. It lists known traps of the repository.
+- The lessons that apply to the item, as the work folder rules show them. They list known traps of the repository.
 
 ## Quick items
 
