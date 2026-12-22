@@ -8,6 +8,7 @@ These parts ran on a scratch repository with a real model:
 - one fix round after a failed review
 - a blocked item with a question for the user
 - `--dry-run`, `--stop-after`, and the resume of a stopped item
+- `/relay:plan` in `claude -p`: a plan, a revision with hand edits, and the approval
 
 These parts are not tested on a real item:
 
@@ -26,6 +27,6 @@ These parts are not tested on a real item:
 - the 0.14.0 parts `/relay:answer` and `/relay:clean --branches`
 - the 0.14.0 time limit outside the integration check, and the alerts in an interactive session
 - the 0.15.0 planner stage, the correctness review on Sonnet, and a quality round that does not run the proof command
-- the 0.18.0 `/relay:plan` command, and the new rules of the planner. A test without a model covers the way from a draft to the implementation stage.
+- the parts of `/relay:plan` that the real test did not reach: the questions in an interactive session, a question of the planner, a refresh after changed code, and the status panel
 - the install from GitHub
 - macOS and Linux

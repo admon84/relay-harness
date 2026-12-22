@@ -4,7 +4,7 @@ Record each change to a prompt, and why. Start each entry with the plugin versio
 
 ## 0.18.0 - 2026-12-22 (plan command, not released)
 
-The scripts and the hooks have tests. No real model ran the new prompts. The design is in `docs/plan-command-design.md`. This version is step 1 of it.
+The scripts and the hooks have tests. One real test ran the new prompts, and the last entry describes it. The design is in `docs/plan-command-design.md`. This version is step 1 of it.
 
 - New skill `/relay:plan`. It plans one item before a run, shows the key decisions, takes feedback, and records the approval. Until now, a person could read a plan only after `--stop-after plan`, and a run could replace their edits. The skill holds only the conversation. The new script `relay_plan.py`, called as `relay-script plan`, holds the rules.
 - The skill also finds a pending item by its exact title. The design names an item only by its id, but an item gets its id when a run begins. The user made this decision.
@@ -21,6 +21,8 @@ The scripts and the hooks have tests. No real model ran the new prompts. The des
 - The status panel shows `planning` for the planner of `/relay:plan`. Before, it pointed to a run report that did not exist, and sent the alert of a finished run.
 - `/relay:run --dry-run` shows a draft as held.
 - There is no plan reviewer. The user decided this, and the design gives the numbers.
+- A real test on 2026-12-22 used a scratch repository with two small Python files, and three calls of `claude -p`. The first call planned an item by its title in 2.0 minutes, for $0.63. The planner marked 1 of 9 decisions as key, and wrote a criterion for the size limit of the file. Then a person changed one step and added another, and the second call sent feedback against the key decision. That revision took 2.4 minutes and cost $0.67. Both edits stayed, the brief and `scope.json` agreed with them, and the planner logged three decisions with `user` as the stage. The third call approved the plan for $0.11, and no file of the plan changed. The scripts then gave the implementation as the next stage.
+- The real test did not cover these parts: the questions in an interactive session, a question of the planner, a refresh after changed code, and the status panel.
 - Raised the plugin version to 0.18.0.
 
 ## 0.17.0 - 2026-12-14 (smaller lessons, not released)
