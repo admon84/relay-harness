@@ -15,6 +15,7 @@ export type RelayAgent = {
 }
 
 export type RelayRun = {
+  isPlan: boolean // the planner of `/relay:plan`, which is no run: it ends with no report and no alert
   phase: RelayRunPhase
   max: number | null
   stopAfter: RelayStopAfter | null

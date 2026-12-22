@@ -73,6 +73,12 @@ describe('alerts', () => {
     expect(texts({ ...NO_SNAPSHOT, phase: 'running' }, after)).toEqual(['Relay run failed.'])
   })
 
+  test('a plan that ends gives none, because it leaves no phase', () => {
+    const planning = snapshot([item('a', 'queued')])
+
+    expect(alertsFor(planning, { ...planning, phase: null })).toEqual([])
+  })
+
   test('a run that is dismissed gives none', () => {
     expect(alertsFor(snapshot([]), NO_SNAPSHOT)).toEqual([])
   })

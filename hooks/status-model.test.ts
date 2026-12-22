@@ -2,6 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import type { RelayItem, RelayRun, RelayStageEntry, RelayStatus } from '../types'
 import {
+  isPlanPrompt,
   itemBar,
   parseItemId,
   parseRunArgs,
@@ -50,6 +51,7 @@ const agent = (isBackground = false, key = 'k1', itemId: string | null = ID, now
   isBackground,
   now,
 })
+const planner = { ...agent(), agentType: 'relay:planner', isPlan: true } as RunEvent
 const named = (key = 'k1', agentId = 'a1', model = 'opus'): RunEvent => ({ type: 'agentModel', key, model, agentId })
 const agentEnded = (agentId = 'a1'): RunEvent => ({ type: 'agentEnded', agentId })
 const read = (value: RelayStatus): RunEvent => ({ type: 'statusRead', status: value })
@@ -70,6 +72,16 @@ describe('parsing', () => {
     expect(parseItemId(`Item folder: /repo/.relay/items/${ID}\nFix round: 1`)).toBe(ID)
     expect(parseItemId(`Item folder: /repo/.relay/items/${ID}/`)).toBe(ID)
     expect(parseItemId('Look at the code')).toBeNull()
+  })
+
+  test('a planner in the main checkout works for /relay:plan, and one in a worktree works for a run', () => {
+    const prompt = (item: string, work: string) => `Item folder: ${item}\nWork folder: ${work}\nBase commit: abc`
+
+    expect(isPlanPrompt(prompt(`C:\\repo\\.relay\\items\\${ID}`, 'C:\\repo'))).toBe(true)
+    expect(isPlanPrompt(prompt(`/repo/.relay/items/${ID}`, '/repo'))).toBe(true)
+    expect(isPlanPrompt(prompt(`/repo/.relay/items/${ID}`, '/repo/.claude/worktrees/relay-1a2b3c4d'))).toBe(false)
+    expect(isPlanPrompt(prompt(`/repo/.relay/items/${ID}`, '/rep'))).toBe(false)
+    expect(isPlanPrompt(`Item folder: /repo/.relay/items/${ID}`)).toBe(false)
   })
 
   test('run arguments', () => {
@@ -137,6 +149,16 @@ describe('reducer', () => {
 
   test('a run that took up no item leaves no summary', () => {
     expect(apply(started, ended('answer'))).toBeNull()
+  })
+
+  test('a plan leaves no summary, for each reason that its turn ends', () => {
+    for (const reason of ['answer', 'aborted', 'refusal', 'error'] as const) {
+      expect(apply(planner, ended(reason, 2))).toBeNull()
+    }
+  })
+
+  test('a run after a plan is a run again', () => {
+    expect(apply(planner, started, agent(), ended('answer'))).toMatchObject({ isPlan: false, phase: 'finished' })
   })
 
   test('a seen pause with items left gives paused, also after the run took the flag', () => {
@@ -440,6 +462,14 @@ describe('layout', () => {
     expect(rowsOf(run, value, 8 * 60_000)[1]).toBe(` \u2514\u2500     ####+...  review \u00b7 7 min  ${title}`)
     const row = toView(run, value, null, 8 * 60_000).rows[1]!
     expect(row.find(segment => 'text' in segment && segment.text === ' \u00b7 7 min')).toEqual({ text: ' \u00b7 7 min', isDim: true })
+  })
+
+  test('a plan shows its item, and no count of the queue', () => {
+    const draft = item('queued', { next: { stage: 'plan', reason: null }, stages: [stage('plan', 'next'), stage('impl', 'planned')] })
+    const [header, row, ...rest] = rowsOf(apply(planner)!, status([draft], 3))
+    expect(header).toBe('Relay   planning')
+    expect(row).toContain('plan \u203a impl')
+    expect(rest).toEqual([])
   })
 
   test('the header names an agent that works for no item', () => {

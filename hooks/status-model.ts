@@ -27,7 +27,7 @@ export type RunArgs = {
 
 export type RunEvent =
   | { type: 'started'; max: number | null; stopAfter: RelayStopAfter | null; isColorless: boolean }
-  | { type: 'agentStarted'; key: string; agentType: string; itemId: string | null; isBackground: boolean; now: number }
+  | { type: 'agentStarted'; key: string; agentType: string; itemId: string | null; isPlan?: boolean; isBackground: boolean; now: number }
   | { type: 'agentModel'; key: string; model: string; agentId: string }
   // An agent that ended, by its id. An agent that the engine did not start has no id, so its key names it.
   | { type: 'agentEnded'; agentId?: string; key?: string }
@@ -85,13 +85,26 @@ export function parseItemId(prompt: string): string | null {
   return folder?.split(/[\\/]/).filter(Boolean).pop() ?? null
 }
 
+/**
+ * Whether a planner works for `/relay:plan` and not for a run. Such a planner reads the main
+ * checkout, which holds the item folder. An agent of a run always has a worktree of its own.
+ */
+export function isPlanPrompt(prompt: string): boolean {
+  const folder = (name: string) =>
+    new RegExp(`^${name} folder: (.+)$`, 'm').exec(prompt)?.[1]?.trim().replaceAll('\\', '/')
+  const item = folder('Item')
+  const work = folder('Work')
+  return item !== undefined && work !== undefined && item.startsWith(`${work}/`)
+}
+
 export function statusArgs(run: RelayRun): string[] {
   const stopAfter = run.stopAfter ? ['--stop-after', run.stopAfter] : []
   return ['status', '--items', run.itemIds.join(','), ...stopAfter]
 }
 
-function newRun(max: number | null, stopAfter: RelayStopAfter | null, isColorless: boolean): RelayRun {
+function newRun(max: number | null, stopAfter: RelayStopAfter | null, isColorless: boolean, isPlan = false): RelayRun {
   return {
+    isPlan,
     phase: 'running',
     max,
     stopAfter,
@@ -150,8 +163,8 @@ function readIntoRun(run: RelayRun, status: RelayStatus): RelayRun {
 function endTurn(run: RelayRun, reason: string, left: number): RelayRun | null {
   // A background agent outlives the turn that started it, and the run goes on.
   if (reason === 'answer' && run.agents.some(agent => agent.isBackground)) return run
-  // A run that took up no item has nothing to summarize.
-  if (run.itemIds.length === 0) return null
+  // A run that took up no item has nothing to summarize, and a plan has no run report.
+  if (run.itemIds.length === 0 || run.isPlan) return null
 
   const answered = run.pauseSeen && left > 0 ? 'paused' : 'finished'
   const phase: RelayRunPhase =
@@ -168,7 +181,7 @@ export function reduce(run: RelayRun | null, event: RunEvent): RelayRun | null {
 
   if (event.type === 'agentStarted') {
     // A run that an agent started has no command.run, so nothing says that its terminal is colorless.
-    const active = isActive ? run : newRun(null, null, false)
+    const active = isActive ? run : newRun(null, null, false, event.isPlan)
     const { itemId } = event
     const isNewItem = itemId !== null && !active.itemIds.includes(itemId)
 
@@ -408,6 +421,7 @@ function queueState(run: RelayRun, status: RelayStatus, counts: QueueCounts): Te
 
 function headerRow(run: RelayRun, status: RelayStatus | null): Row {
   const title: TextSegment = { text: 'Relay'.padEnd(LABEL_WIDTH), isBold: true }
+  if (run.isPlan) return [title, { text: 'planning' }] // the counts of the queue say nothing about one plan
   if (!status) {
     const phase = run.phase === 'running' ? 'starting' : run.phase
     return [title, { text: phase, color: PHASE_COLORS[run.phase] }, ...itemlessAgents(run)]

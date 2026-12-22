@@ -8,7 +8,7 @@ import type { RelayStatus } from '../types'
 import { alertsFor, NO_SNAPSHOT, sendAlerts } from './alerts'
 import type { Snapshot } from './alerts'
 import { writeSession } from './session-file'
-import { AGENT_PREFIX, parseItemId, parseRunArgs, reduce, statusArgs, toView } from './status-model'
+import { AGENT_PREFIX, isPlanPrompt, parseItemId, parseRunArgs, reduce, statusArgs, toView } from './status-model'
 import type { Cell, CellState, Row, RunEvent } from './status-model'
 
 const POLL_MS = 5000
@@ -217,6 +217,7 @@ export const register: Register = on => {
       key,
       agentType: e.subagentType,
       itemId: parseItemId(e.prompt),
+      isPlan: isPlanPrompt(e.prompt),
       isBackground: e.background,
       now: await $.clock.now(),
     })

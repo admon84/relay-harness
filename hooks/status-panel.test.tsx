@@ -102,6 +102,19 @@ const spawn = ($: Engine, background = false, toolUseId = 't1', itemId = ID) =>
     fork: false,
   })
 
+/** The planner that `/relay:plan` starts. Its work folder is the main checkout. */
+const spawnPlanner = ($: Engine) =>
+  $.agent.spawn({
+    tool_use_id: 'p1',
+    prompt: `Item folder: C:\\repo\\.relay\\items\\${ID}\nWork folder: C:\\repo\nBase commit: abc`,
+    description: 'plan',
+    subagentType: 'relay:planner',
+    provider: { plugin: 'relay', tier: 'user' },
+    parentModel: 'claude-sonnet-5-5',
+    background: false,
+    fork: false,
+  })
+
 const report = ($: Engine, agentId = 'a1') =>
   $.agent.report({
     agentId,
@@ -231,6 +244,25 @@ describe('events', () => {
       { title: 'Relay', text: `Item ${ID} is blocked: ${RUNNING.title}. See .relay/items/${ID}/blocked.md.` },
       { title: 'Relay', text: 'Relay run finished: 1 blocked, 2 left.' },
     ])
+  })
+
+  test('a plan raises no notification when it ends', async ($, on) => {
+    const { clock, world } = engine(on)
+    const sent: string[] = []
+    on('ui.notify', (_, e) => {
+      sent.push(e.text)
+      return { value: { isSent: false, reason: 'disabled' } }
+    })
+    world.status = { ...world.status, items: [item('queued', ['>plan', 'impl'], 'plan')] }
+
+    await spawnPlanner($)
+    await clock.settle()
+    await report($)
+    await turnEnd($)
+    await clock.settle()
+
+    expect(world.calls.length).toBeGreaterThan(0)
+    expect(sent).toEqual([])
   })
 
   test('a rejected alert shows a toast and does not disturb the run', async ($, on) => {
@@ -488,6 +520,25 @@ for (const surface of SURFACES) {
       await shows(ui, '1/1 done')
       await ui.press({ key: 'dismiss' })
       expect(await ui.find({ type: 'Text', text: /Relay/ })).toBeUndefined()
+    })
+
+    test('a plan shows no run report text when it ends', async ($, on) => {
+      const { clock, world } = engine(on)
+      on('ui.render', ($, e) => {
+        const { Text } = $.ui.resolve(e)
+        return <Text>engine band</Text>
+      })
+      world.status = { ...world.status, items: [item('queued', ['>plan', 'impl'], 'plan')] }
+
+      await spawnPlanner($)
+      await clock.settle()
+      const ui = await $.ui.mount(band(surface))
+      await shows(ui, 'planning')
+
+      await report($)
+      await turnEnd($)
+      await shows(ui, /engine band/)
+      expect(await ui.find({ type: 'Text', text: /report above|finished|Relay/ })).toBeUndefined()
     })
 
     test('interrupted, cleared by the next prompt but not by an engine prompt', async ($, on) => {
