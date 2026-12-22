@@ -38,11 +38,13 @@ The plan stage writes two files, the brief and the implementation plan. The brie
 
 A stage that passes its time limit blocks its item. The orchestrator wakes only for a message, so `relay-script schedule watch` runs in the background and ends at the limit.
 
+`/relay:plan` runs the plan stage of one item before a run, in the main checkout and with no commit. `state.json` then holds a `plan_gate`, with a `status` and the `base` commit of the plan. A run holds an item whose status is `draft`. It starts an `approved` item at the implementation. If a file of the plan changed after `base`, the run blocks the item.
+
 A failed review returns the item to the implementer, two times at most. After that, the item is blocked. A failed quality review also allows two rounds. After that, Relay commits the item and reports the open findings as quality debt. If a refactor breaks the proof command, the item is blocked.
 
 The proof command is the command that shows that the code of an item works. The implementer runs it.
 
-To integrate an item, Relay rebases it onto the run branch. If the run branch has code that the reviews did not see, the integration checker tests the combination. Then Relay squashes the item into one commit. If an item does not fit twice, it is blocked.
+To integrate an item, Relay rebases it onto the run branch. If the run branch has code that the reviews did not see, the integration checker tests the combination. Then Relay squashes the item into one commit. If an item does not fit twice, it is blocked. An item with an approved plan is blocked the first time, because a new plan needs the user.
 
 The item options change this flow. A profile is a fixed list of stages. The `quick` profile has only implementation and a test guide. The `review` profile reviews a branch of another person and changes no code. The test guide and the retro of a grouped item wait until the whole group is on the run branch.
 
@@ -58,7 +60,7 @@ Agents get a short prompt with folder paths. They exchange everything else throu
 | `.relay/runs/<run id>/` | Schedule, run report, timings | Scheduler agent and scripts |
 | `.relay/config.json`, `.relay/instructions.md` | Project configuration and steps | The user |
 | `.relay/lessons.md` | Known traps of the repository | Retro agent |
-| `.git/relay/` | Locks, run state, watch heartbeat, session cost | Scripts and hooks |
+| `.git/relay/` | Locks, run state, watch heartbeat, session cost, copies of the last plan of the planner | Scripts and hooks |
 | `.claude/worktrees/` | One git worktree for each active item | `relay_worktree.py` |
 
 One file lives outside the repository. `relay_proposals.py` keeps all prompt proposals in `~/.claude/relay/proposals.json`, which all target repositories share. The environment variable `RELAY_PROPOSALS_FILE` replaces that path.
@@ -70,10 +72,11 @@ Scripts:
 - `relay_queue.py` reads and changes `QUEUE.md`. It also holds the file helpers and locks that other scripts use.
 - `relay_state.py` holds the stage order, the review loops, the dry run, the run report, and the status output.
 - `relay_schedule.py` decides what the run does next and which items run at the same time. Its `watch` command waits for a stage that passes the time limit.
+- `relay_plan.py` holds the rules of `/relay:plan`: what can be planned, the edits of the user, and the approval.
 - `relay_worktree.py` makes worktrees, prepares and lands items, checks the main checkout, and deletes old item branches.
 - `relay_options.py` holds the item options and the stages of each profile. It is pure code.
 - `relay_budget.py` applies the budget and slows the run near a usage limit.
-- `relay_git.py` answers branch questions for more than one script.
+- `relay_git.py` answers branch and commit questions for more than one script.
 - `relay_instructions.py` reads the project steps and rejects a bad heading.
 - `relay_proposals.py` keeps the proposal list.
 - `relay_lessons.py` picks the lessons that match the files of an item, and checks the lessons file and its size limit.
@@ -100,6 +103,8 @@ Other folders:
 - Item agents change code only in the worktree of the item.
 - Item agents never change `QUEUE.md` or `.relay/` in the work folder.
 - The code of each finished item is one commit on the run branch.
+- A run never builds a plan that waits for the approval of the user, and never replaces an approved plan.
+- The run lock of `/relay:plan` has its own owner name, so a run in the same session cannot take or release it.
 - An unknown or unusable item option is an error. Relay never replaces it with a default.
 - If Relay is not sure that two items are independent, they run one after the other.
 - A script error means that the run stops. A problem of one item blocks that item, and the others continue.
@@ -108,6 +113,8 @@ Other folders:
 - The scripts use only the Python standard library.
 
 ## Topics that cross parts
+
+Plan command: the planner of `/relay:plan` works in the main checkout, which holds the item folder. The status panel knows it by these two paths in its prompt, and shows no run report and no alert. The write guard lets it write in the whole checkout, so `relay_plan.py drafted` looks for such a change.
 
 Guards: the write guard sees the `Edit`, `Write`, and `NotebookEdit` tools, but not a file that a shell command writes. For this reason, the run also checks the main checkout after each agent. Neither guard is a security sandbox.
 

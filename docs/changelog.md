@@ -2,6 +2,27 @@
 
 Record each change to a prompt, and why. Start each entry with the plugin version and the date.
 
+## 0.18.0 - 2026-12-22 (plan command, not released)
+
+The scripts and the hooks have tests. No real model ran the new prompts. The design is in `docs/plan-command-design.md`. This version is step 1 of it.
+
+- New skill `/relay:plan`. It plans one item before a run, shows the key decisions, takes feedback, and records the approval. Until now, a person could read a plan only after `--stop-after plan`, and a run could replace their edits. The skill holds only the conversation. The new script `relay_plan.py`, called as `relay-script plan`, holds the rules.
+- The skill also finds a pending item by its exact title. The design names an item only by its id, but an item gets its id when a run begins. The user made this decision.
+- `state.json` has a new field, `plan_gate`. A run holds a draft, and it blocks an approved item if a file of the plan changed. It never writes an approved plan again. An item without the field works as before.
+- The planner adds a `Key` line to a decision that the user must see. Its prompt gives the three points that make a decision key. The median plan in 0xDC has 10 decisions, and a person cannot answer all of them.
+- The planner writes a second list, `reads`, in `scope.json`. It names the files that the plan relies on. Without it, a change in such a file is not visible before the build.
+- The planner reads `feedback.md` after a prompt line `Revision: <n>`. A new agent starts from `notes.md`, so it costs less than the old agent with its full context.
+- The planner reads existing code to the end of its use, with the comments above it. One plan in 0xDC missed the comment above a list that it copied. Another one stopped reading a reference function two lines too early.
+- The planner gives each limit that a change can reach a step or a criterion. Faults in 0xDC came from a size limit, a shared cache, and a second caller.
+- Each criterion names the wrong result that it excludes. A criterion that passes on one good case shows nothing. The planner had only a part of this rule.
+- The planner names the number of each criterion in the plan, and writes the proof command as code. The script tests both before an approval. Of 93 real plans in 0xDC, 7 do not name each number, and all have a command.
+- These planner rules also apply to each plan of `/relay:run`. Only the revision belongs to `/relay:plan`.
+- The run skill names each held item if the run started none. Before, it said that the queue has nothing to run. It also keeps a `blocked.md` that `SCHEDULE next` wrote.
+- The status panel shows `planning` for the planner of `/relay:plan`. Before, it pointed to a run report that did not exist, and sent the alert of a finished run.
+- `/relay:run --dry-run` shows a draft as held.
+- There is no plan reviewer. The user decided this, and the design gives the numbers.
+- Raised the plugin version to 0.18.0.
+
 ## 0.17.0 - 2026-12-14 (smaller lessons, not released)
 
 No real run used these changes. The evidence is `.relay/lessons.md` and the retros of 95 items in 0xDC. The plan is in the session that wrote it.

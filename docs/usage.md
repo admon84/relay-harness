@@ -87,7 +87,7 @@ Relay runs items at the same time if they change different files. The default li
 
 Before the first item starts, the `relay:scheduler` agent reads the items and the repository. It writes `.relay/runs/<run id>/schedule.json`. For each item, the file says which earlier items it needs, whether it must run alone, and why. An item runs alone if it changes dependency files, lock files, database migrations, or build files, or if the agent cannot judge it. If the schedule is missing or wrong, Relay runs one item at a time and says so.
 
-After the plan, each item writes `scope.json`, the files that it will change. An item waits before its implementation if an earlier item that is still active may change the same files. When the earlier item is on the run branch, the waiting item plans again on the new code.
+After the plan, each item writes `scope.json`, the files that it will change. An item waits before its implementation if an earlier item that is still active may change the same files. When the earlier item is on the run branch, the waiting item plans again on the new code. An item with an approved plan is different. See [What a run does with a plan](#what-a-run-does-with-a-plan).
 
 Items reach the run branch one at a time, in queue order. If the run branch has code that the reviews of an item did not see, an agent tests the item again first.
 
@@ -317,6 +317,47 @@ A late retro sees the whole batch, but its lesson cannot warn the later items of
 
 If a run ends before the group is complete, the report lists the items under `Waiting for their group`. The next run continues them.
 
+## Plan an item before a run
+
+`/relay:plan` writes the plan of one item while you are there. You see the important decisions, change what you want, and approve the plan. The command writes no code, commits nothing, and starts no other item. A later `/relay:run` starts the item at the implementation.
+
+| Command | Effect |
+|---|---|
+| `/relay:plan <text>` | Add the text as a new item, unchanged, and plan it. |
+| `/relay:plan <title>` | Plan the pending item with exactly this title, and give it an id. Use this for an item that has no id yet. |
+| `/relay:plan <id>` | Plan an item of the queue, or continue with its draft. |
+| `/relay:plan <id> <text>` | Use the text as feedback, and revise the plan. |
+| `/relay:plan <id> --approve` | Approve the plan, and ask nothing. |
+| `/relay:plan` | List the items whose plan waits for your approval. |
+
+The planner takes about 7 to 11 minutes. Then the chat shows the goal, the key decisions, the size, the risks, and two files. Read `01-brief.md` first, because each later review tests the code against its criteria. No agent reviews the plan, so only you can find a wrong goal before the code exists.
+
+You can answer in the chat, edit the files, or do both. For a revision, the planner gets your words and your edits. If you close the session, run `/relay:plan <id>` later to continue. In `claude -p`, nobody can answer, so the command keeps the draft and prints the next commands.
+
+The command has these limits:
+
+- It refuses an item that is done or has code, and an item with `profile=quick` or `profile=review`.
+- It plans one item. `/relay:add` splits a list of tasks.
+- The planner reads your working folder. Before it starts, you need the same clean folder as for a run. If a run is active, the command refuses.
+- While the planner works, `/relay:run` cannot start. While the plan waits for you, it can.
+- If `target_branch` is set, be on that branch before you plan. A run cannot switch branches while `QUEUE.md` or `.relay` has uncommitted changes.
+
+### What a run does with a plan
+
+A plan that you did not approve is a draft. A run skips a draft and each item that needs it, and builds the others. The final message names the skipped items. Three details follow from this:
+
+- A draft counts as one of the items of `--max N`.
+- A draft in a group holds back the test guides of the whole group.
+- If Relay has no schedule, for example with `--parallel 1`, it does not know which items need the draft. It then skips only the draft.
+
+A run never replaces an approved plan. Before the implementation, it compares the present code with the commit that you approved the plan for. If a file that the plan changes or relies on is different, the item is blocked, and `blocked.md` lists the files. The other items go on. An approved item also becomes blocked if its code does not fit the run branch.
+
+Run `/relay:plan <id>` for such an item. You can refresh the plan, or approve it as it is. `/relay:answer` does not approve a plan, so the next run blocks the item again.
+
+If an earlier item in the queue changes the same file, the approved item always stops. To avoid this, put the approved item above it, or plan the item after the earlier one is built.
+
+If you edit the plan after the approval, the run builds your edit. No agent then makes the brief agree with it, so the code review can fail. Run `/relay:plan <id>` after such an edit.
+
 ## Run the queue
 
 | Command | Effect |
@@ -324,7 +365,7 @@ If a run ends before the group is complete, the report lists the items under `Wa
 | `/relay:run` | Process every queued item. |
 | `/relay:run --max 3` | Stop after 3 items. |
 | `/relay:run --dry-run` | Print the stages, models, and hook points, and the option errors. Change nothing. |
-| `/relay:run --stop-after plan` | Stop each item after the plan stage, so that you can read its brief and plan first. Use `impl` to stop after the code. |
+| `/relay:run --stop-after plan` | Stop each item after the plan stage, so that you can read its brief and plan first. Use `impl` to stop after the code. To approve one plan first, use `/relay:plan`. |
 | `/relay:status` | Show the queue, the options and next stage of each pending item, the items that wait for their group, and the option errors that stop a run. |
 | `/relay:answer <id>` | Answer the question of a blocked item, and put the item back in the queue. |
 | `/relay:clean` | Move all done items out of `QUEUE.md` into `.relay/queue-archive.md`. |
@@ -394,7 +435,7 @@ The run branch can get new code while an item is in progress. This occurs, for e
 1. It moves the item onto the new code.
 2. A separate agent runs the proof command again.
 3. If the move has a conflict or the command fails, Relay runs the item again from the plan stage. No agent resolves a conflict.
-4. If this occurs twice for one item, the item is blocked. `integration.md` in its item folder gives the reason.
+4. If this occurs twice for one item, the item is blocked. An item with an approved plan is blocked the first time. `integration.md` in its item folder gives the reason.
 
 ## When a run stops
 

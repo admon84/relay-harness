@@ -29,10 +29,11 @@ claude plugin install relay@relay-harness
 ## Use
 
 1. In your project, add an item with `/relay:add <description>`, or edit `QUEUE.md`.
-2. Process the queue with `/relay:run`. To see the stages and models without a model call, add `--dry-run`.
-3. Check the queue with `/relay:status`.
-4. Read the run report in `.relay/runs/<run id>/RUN-REPORT.md`.
-5. Test each change with its test guide in `.relay/items/<id>/`.
+2. To read and approve the plan of an item before any code exists, run `/relay:plan`. This step is optional.
+3. Process the queue with `/relay:run`. To see the stages and models without a model call, add `--dry-run`.
+4. Check the queue with `/relay:status`.
+5. Read the run report in `.relay/runs/<run id>/RUN-REPORT.md`.
+6. Test each change with its test guide in `.relay/items/<id>/`.
 
 Each finished item is one commit on a run branch, `relay/run-<date>-<n>`. Reviews that fail send an item back for a fix. An item that cannot continue is blocked with a question for you, and Relay goes on to the next item.
 

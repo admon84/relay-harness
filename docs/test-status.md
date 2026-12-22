@@ -26,5 +26,6 @@ These parts are not tested on a real item:
 - the 0.14.0 parts `/relay:answer` and `/relay:clean --branches`
 - the 0.14.0 time limit outside the integration check, and the alerts in an interactive session
 - the 0.15.0 planner stage, the correctness review on Sonnet, and a quality round that does not run the proof command
+- the 0.18.0 `/relay:plan` command, and the new rules of the planner. A test without a model covers the way from a draft to the implementation stage.
 - the install from GitHub
 - macOS and Linux
