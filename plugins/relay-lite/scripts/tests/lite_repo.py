@@ -91,7 +91,8 @@ class RepositoryTest(unittest.TestCase):
         name = action["agent"].removeprefix("relay-lite:")
         if name == "finisher":
             folder = Path(re.search(r"(?m)^Run folder: (.+)$", action["prompt"]).group(1))
-            (folder / "test-steps.md").write_text("1. Open the app.\n", encoding="utf-8")
+            steps = "# Test steps\n\n## Start\n\n```sh\n# build first\n```\n\n1. Open the app.\n"
+            (folder / "test-steps.md").write_text(steps, encoding="utf-8")
             return f"STATUS: {verdict or 'done'}"
         folder = self.item_folder(action)
         if name == "planner":

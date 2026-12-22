@@ -20,9 +20,20 @@ Differences from the plan:
 
 - `start` and `step` take `--owner`, the session id, for the run lock. `step --result` reads the report from standard input.
 - `QUEUE.md` is in no commit.
-- The two scripts have about 1,170 lines. The limit of the plan is 900, and the code does not meet it. No test holds that limit.
+- The two scripts have about 1,180 lines. The limit of the plan is 900, and the code does not meet it. No test holds that limit.
 
-Not tested: a real model, so no prompt and no preload of the `rules` skill. The `/relay-lite:` commands in a session. Linux and macOS, until CI runs. A submodule or a nested repository with changes. A slow `before_run` or commit hook. A linked worktree as the checkout.
+A real run on 2026-12-21 used a scratch repository, three items, `claude -p`, and Sonnet as the session model:
+
+- `/relay-lite:add` split a list into two items and added a quick item with quotes. The two calls cost $0.30.
+- The run took 4.5 minutes and cost $1.24. A full item and a quick item passed the first review, with one commit each on a new branch. The planner blocked the item "Make the tool better" with a question and options.
+- The agents wrote the `## Question` heading that only the `rules` skill defines, so the preload works.
+- A file with changes before the run stayed out of both commits. No permission was refused.
+- The orchestrator made 25 of the 60 model calls, and read about two thirds of the cached tokens.
+- A writing hook of the user rejected the record files, and the agents wrote them again. Relay Lite did not cause this.
+- The report put the headings of the test steps at the same level as its own sections. The script now moves them down one level.
+- Both reviewers wrote notes about `QUEUE.md` and the file of the user. `rules` now says that those files are expected.
+
+Not tested with a real model: a repair round, a refused pass, an answer to a blocked item, a stop, a continued run, `before_run`, and a new lesson. Not tested at all: `/relay-lite:status` and the questions of `/relay-lite:run` in an interactive session. Linux and macOS, until CI runs. A submodule or a nested repository with changes. A slow `before_run` or commit hook. A linked worktree as the checkout.
 
 ## 0.17.0 - 2026-12-14 (smaller lessons, not released)
 

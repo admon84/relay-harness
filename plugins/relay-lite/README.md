@@ -4,7 +4,7 @@ Relay Lite is a second, smaller plugin next to [Relay](../../README.md). It turn
 
 > **Warning:** Relay Lite runs agents that change code and commit without asking you first. Use it only in a git repository.
 
-No run with a real model used Relay Lite yet. Its scripts have tests with fake agents.
+One real run of three small items used Relay Lite, on Windows. A repair round and an answer to a blocked item have tests with fake agents only.
 
 ## Requirements
 

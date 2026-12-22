@@ -14,7 +14,7 @@ user-invocable: false
 - In `.relay-lite`, write only the files that your instructions name.
 - A `Leave alone:` line in your prompt names files that hold uncommitted work of the user. Never change, format, or delete them. They are not part of the item. If the item cannot work without a change to one, block.
 - Delete temporary files that you made. Every other new or changed file goes into the commit of the item.
-- To see the changes of the item, run `git status --short` and `git diff HEAD`. Read new files in full.
+- To see the changes of the item, run `git status --short` and `git diff HEAD`. Read new files in full. `QUEUE.md` and the `Leave alone` files show there too. That is expected, so write no finding or note about them.
 - If `.relay-lite/lessons.md` exists, read it before you decide or change anything. It lists known traps of the repository.
 - In your files, write paths relative to the repository root.
 

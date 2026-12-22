@@ -24,7 +24,7 @@ class StageTests(RepositoryTest):
         self.assertIn("- [x] Add A", self.read("QUEUE.md"))
         self.assertNotIn("QUEUE.md", self.files_of())
         self.assertIn("| Add A | done |", done["report"])
-        self.assertIn("1. Open the app.", done["report"])
+        self.assertIn("## Test steps\n\n### Start\n\n```sh\n# build first\n```\n\n1. Open the app.", done["report"])
         self.assertNotIn("## Warnings", done["report"])
         self.assertFalse((self.root / ".relay-lite/run.json").exists())
         self.assertFalse((self.root / ".git/relay/RUN.lock").exists())

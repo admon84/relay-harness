@@ -710,6 +710,16 @@ def run_warnings(root: Path, run: Run) -> list[str]:
     return warnings
 
 
+def as_section(text: str) -> str:
+    """A file as a section of the report: without its title, and with each subheading one level down.
+
+    A line with one `#` stays, because in a code block it is a shell comment.
+    """
+    unix = "\n".join(text.strip().splitlines())  # an agent on Windows can write CRLF
+    body = re.sub(r"\A# .*", "", unix).strip()
+    return re.sub(r"(?m)^(##+ )", r"#\1", body)
+
+
 def render_report(root: Path, run: Run) -> str:
     titles = {item.id: item.title for item in read_items(root)}
     lines = [f"# Relay Lite run {run.id}", "", f"Branch: `{run.branch}`. Nothing was pushed.", "", "## Items", ""]
@@ -723,7 +733,7 @@ def render_report(root: Path, run: Run) -> str:
             question = open_question(root, item_id).replace("## ", "#### ")
             lines += ["", f"### {titles.get(item_id, item_id)} (`{item_id}`)", "", question]
     if run.commits:
-        steps = lq.read_text(run_dir(root, run.id) / "test-steps.md").strip()
+        steps = as_section(lq.read_text(run_dir(root, run.id) / "test-steps.md"))
         lines += ["", "## Test steps", "", steps or "None."]
     if warnings := run_warnings(root, run):
         lines += ["", "## Warnings", "", *(f"- {warning}" for warning in warnings)]
