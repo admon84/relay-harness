@@ -58,6 +58,26 @@ CI runs only the first command, on Linux, Windows, and macOS. It does not run th
 
 To check the TypeScript types, first start `claude --plugin-dir .` once in this folder. That start writes `.claude-plugin/types/`. Then run `tsc -p .`.
 
+## Relay Lite
+
+Relay Lite is in `plugins/relay-lite/`. To load your copy for one session, give that folder to Claude Code:
+
+```sh
+claude --plugin-dir <path to the Relay repository>/plugins/relay-lite
+```
+
+Run these commands in the repository root. CI runs the first one.
+
+```sh
+python -m unittest discover -s plugins/relay-lite/scripts/tests
+```
+
+```sh
+claude plugin validate plugins/relay-lite
+```
+
+Raise `version` in `plugins/relay-lite/.claude-plugin/plugin.json` for each release.
+
 ## Test the add skill
 
 The skill `/relay:add` decides from words, so unit tests do not cover it. This command runs 12 descriptions with `claude -p`. Each one is a paid model call, about $1.60 in total with Sonnet.

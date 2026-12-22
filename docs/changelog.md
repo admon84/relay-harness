@@ -2,6 +2,28 @@
 
 Record each change to a prompt, and why. Start each entry with the plugin version and the date.
 
+## relay-lite 0.1.0 - 2026-12-21 (first version, not released)
+
+Build steps 1 to 5 of `docs/relay-lite-plan.md`. No run with a real model used it.
+
+Prompts, each cut from the Relay prompts:
+
+- `planner` writes one file, `plan.md`, with the goal, the criteria, the steps, and the proof command. It replaces the brief, the plan, `scope.json`, `decisions.md`, and `notes.md`, because one item runs at a time.
+- `implementer` also repairs. It writes its decisions in `log.md`.
+- `reviewer` does the correctness review and the quality review in one pass, with one verdict and a section for each job. Text layout is a `note`, because 5 of 37 `must-fix` findings in the records were only about line width. Round 2 reads the repair, which the script gives as a `git diff` of two trees.
+- `reviewer` writes a `note` for a changed file that no plan names, and never asks for a revert. The user can have made that change.
+- `finisher` runs once. It tests the branch, writes the test steps, and updates a lessons file of 40 lines at most. It also reads the blocked items.
+- `rules` joins the decision policy, the quality rubric, and the work folder rules. It does not tell an agent to read `CLAUDE.md` or `AGENTS.md`, because Claude Code gives a subagent those files.
+- `run` does not report a result for an agent that the user stopped. Without this rule, the stop blocks the item.
+
+Differences from the plan:
+
+- `start` and `step` take `--owner`, the session id, for the run lock. `step --result` reads the report from standard input.
+- `QUEUE.md` is in no commit.
+- The two scripts have about 1,170 lines. The limit of the plan is 900, and the code does not meet it. No test holds that limit.
+
+Not tested: a real model, so no prompt and no preload of the `rules` skill. The `/relay-lite:` commands in a session. Linux and macOS, until CI runs. A submodule or a nested repository with changes. A slow `before_run` or commit hook. A linked worktree as the checkout.
+
 ## 0.17.0 - 2026-12-14 (smaller lessons, not released)
 
 No real run used these changes. The evidence is `.relay/lessons.md` and the retros of 95 items in 0xDC. The plan is in the session that wrote it.

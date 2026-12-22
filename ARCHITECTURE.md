@@ -94,6 +94,12 @@ Other folders:
 - `evals/` tests the `add` skill with real model calls.
 - `.claude-plugin/` holds the plugin and marketplace manifests.
 
+## Relay Lite
+
+`plugins/relay-lite/` is a second plugin with its own manifest. It shares the queue file and the run lock with Relay, and no code, because an installed plugin cannot read files outside its folder.
+
+It runs one item at a time in the checkout of the user. `scripts/lite_run.py` holds the stage order and all git work, and the `run` skill only starts the agent that the script names. `scripts/lite_queue.py` copies the queue parser and the file helpers of Relay. The design is in `docs/relay-lite-plan.md`, and the rules below are for Relay.
+
 ## Rules that must stay true
 
 - Relay never pushes, and it never commits to `main` or `master`.
