@@ -1,6 +1,6 @@
 {
   "name": "relay-harness",
-  "description": "Marketplace for the Relay plugin.",
+  "description": "Marketplace for the Relay plugins.",
   "owner": {
     "name": "admon84"
   },
@@ -9,6 +9,11 @@
       "name": "relay",
       "source": "./",
       "description": "Turns a Markdown queue of work items into briefs, implementation plans, and commits, one fresh-context agent per stage."
+    },
+    {
+      "name": "relay-lite",
+      "source": "./plugins/relay-lite",
+      "description": "Turns a Markdown queue of work items into reviewed commits, one item at a time, with a fresh agent for each stage."
     }
   ]
 }
