@@ -307,13 +307,22 @@ def _add_worktree(root: Path, path: Path, item_id: str, run_id: str, tip: str, b
     _write_record(path, Record(base=base or tip))
 
 
+def _is_untouched(path: Path, record: Record) -> bool:
+    return _commit_id(path, "HEAD") == record.base and not _git_line(path, "status", "--porcelain")
+
+
+def holds_code(root: Path, item_id: str) -> bool:
+    """Whether the worktree of an item holds work, committed or not, that the item state does not name."""
+    path = worktree_path(root, item_id)
+    return path in _registered_worktrees(root) and path.is_dir() and not _is_untouched(path, _read_record(path))
+
+
 def _follow_tip(path: Path, record: Record, tip: str) -> Record:
     """Move a worktree that holds no work of its own to the tip of the run branch.
 
     An item that stopped before the implementation then plans against current code.
     """
-    untouched = _commit_id(path, "HEAD") == record.base and not _git_line(path, "status", "--porcelain")
-    if record.base == tip or not untouched:
+    if record.base == tip or not _is_untouched(path, record):
         return record
     _git(path, "reset", "-q", "--keep", tip)
     moved = replace(record, base=tip)

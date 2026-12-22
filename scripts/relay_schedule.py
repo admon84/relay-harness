@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 import relay_budget as rb
+import relay_git as rg
 import relay_options as ro
 import relay_queue as rq
 import relay_state as rs
@@ -42,6 +43,8 @@ OUTCOME_FILE = "outcome.json"
 # Only one retro writes `.relay/lessons.md` at a time.
 SERIAL_STAGES = ("retro",)
 INTEGRATE_STAGE = "integrate"
+CHANGED_CODE_TITLE = "# The approved plan does not fit the code"
+LISTED_FILES = 5  # the files that a reason names; blocked.md lists them all
 
 _DRIVE = re.compile(r"[A-Za-z]:")
 
@@ -135,17 +138,27 @@ def normalize_path(path: str) -> str | None:
     return "/".join(parts)
 
 
-def parse_scope(text: str) -> tuple[str, ...] | None:
-    """The files and folders that a plan will change. None means unknown, so no item can rely on it."""
+def _parse_paths(text: str, key: str) -> tuple[str, ...] | None:
+    """The paths of one list in `scope.json`, or None if the list is missing or not usable."""
     try:
         data = json.loads(text)
     except ValueError:
         return None
-    files = data.get("files") if isinstance(data, dict) else None
-    if not isinstance(files, list) or not files or not all(isinstance(name, str) for name in files):
+    paths = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(paths, list) or not all(isinstance(name, str) for name in paths):
         return None
-    names = [normalize_path(name) for name in files]
+    names = [normalize_path(name) for name in paths]
     return None if None in names else tuple(sorted(set(names)))  # type: ignore[arg-type]
+
+
+def parse_scope(text: str) -> tuple[str, ...] | None:
+    """The files and folders that a plan will change. None means unknown, so no item can rely on it."""
+    return _parse_paths(text, "files") or None  # a plan that names no file says nothing
+
+
+def parse_reads(text: str) -> tuple[str, ...] | None:
+    """The files that a plan relies on and does not change. The list can be empty, but not missing."""
+    return _parse_paths(text, "reads")
 
 
 def _inside(child: str, parent: str) -> bool:
@@ -160,6 +173,42 @@ def overlap(first: tuple[str, ...], second: tuple[str, ...]) -> str | None:
             if _inside(one, other) or _inside(other, one):
                 return one if len(one) >= len(other) else other
     return None
+
+
+# ---- approved plans --------------------------------------------------------
+
+
+def changed_plan_files(root: Path, base: str, paths: tuple[str, ...]) -> tuple[str, ...]:
+    """The files of a plan that differ between the commit that it was written for and the present one.
+
+    If that commit no longer exists, nothing shows that a file is still the same, so all of them count.
+    """
+    changed = rg.changed_files(root, base, "HEAD")
+    if changed is None:
+        return paths
+    return tuple(name for name in changed if (path := normalize_path(name)) and overlap((path,), paths))
+
+
+def _changed_code_reason(changed: tuple[str, ...] | None) -> str:
+    if changed is None:
+        return (
+            "scope.json is not usable, so Relay cannot test whether the code changed after you approved the plan."
+            " Run `/relay:plan <id>`"
+        )
+    listed = ", ".join(changed[:LISTED_FILES])
+    more = f", and {len(changed) - LISTED_FILES} more" if len(changed) > LISTED_FILES else ""
+    return f"the code changed after you approved the plan: {listed}{more}. Run `/relay:plan <id>`"
+
+
+def write_changed_code_note(folder: Path, base: str, changed: tuple[str, ...] | None) -> None:
+    """Write `blocked.md` for an approved item, so that the list of files is complete on every run."""
+    if changed is None:
+        finding = "`scope.json` is not usable, so Relay cannot test whether the code changed.\n"
+    else:
+        finding = f"These files of the plan changed after commit `{base}`, or that commit is gone:\n\n"
+        finding += "".join(f"- `{name}`\n" for name in changed)
+    command = f"Run `/relay:plan {folder.name}` to refresh the plan, or to approve it as it is.\n"
+    rq.write_text(folder / rs.BLOCKED_FILE, f"{CHANGED_CODE_TITLE}\n\n{command}\n{finding}")
 
 
 # ---- run state -------------------------------------------------------------
@@ -311,6 +360,9 @@ class RunItem:
     halt: bool = False  # the user asked to stop this item now
     problem: str | None = None  # why the options of an item that has not started are not usable
     group_open: bool = False  # an item of its group is not on the run branch yet
+    # Both only for an approved plan that is not built yet.
+    reads: tuple[str, ...] = ()  # the files that the plan relies on and does not change
+    changed: tuple[str, ...] | None = ()  # the files of the plan that changed; None if no test is possible
 
     @property
     def options(self) -> ro.Options:
@@ -415,6 +467,16 @@ def plan_next(
                 actions.append({"action": "close", "id": item.id})
         elif item.state.landed and len(run.busy) + _stage_count(actions) >= limit:
             wait(item, f"{limit} agents are at work already")  # a whole group is ready at once
+        elif step.stage == "impl" and item.state.has_approved_plan:
+            # An integration in this list can still change a file of the plan before the agent starts.
+            if integrating or any(action["action"] == "integrate" for action in actions):
+                wait(item, "another item is integrating")
+            elif item.changed != ():
+                actions.append({"action": "block", "id": item.id, "reason": _changed_code_reason(item.changed)})
+            elif reason := _impl_wait_reason(item, ahead):
+                wait(item, reason)
+            else:
+                actions.append(_stage_action(item, step.stage))
         elif step.stage == "impl":
             if item.id in run.stale:
                 actions.append({"action": "replan", "id": item.id})
@@ -441,7 +503,7 @@ def plan_next(
 
     held = _held_items(items, run, rules, by_id)
     held_ids = {entry["id"] for entry in held}
-    startable, barrier = _before_barrier(items, run)
+    startable, barrier = _before_barrier(items, run, _waiting_for_approval(items, held_ids, rules))
     if begin_blocked is None:
         staged = {action["id"] for action in actions}
         # A parked item takes no place, because no agent works for it.
@@ -521,17 +583,23 @@ def _impl_wait_reason(item: RunItem, ahead: list[RunItem]) -> str | None:
         shared = overlap(item.scope, other.scope)
         if shared:
             return f"{other.id} changes {shared} too"
+        read = overlap(item.reads, other.scope)
+        if read:
+            return f"{other.id} changes {read}, and the approved plan relies on it"
     return None
 
 
 def _held_items(
     items: list[RunItem], run: RunState, rules: dict[str, Rule], by_id: dict[str, RunItem]
 ) -> list[dict]:
-    """Items that stay queued, because an item that they need is blocked or stopped."""
+    """Items that stay queued: their plan has no approval, or an item that they need is blocked or stopped."""
     held: dict[str, str] = {}
     for item in items:
         # An item whose code is on the run branch needs nothing from other items any more.
         if item.id in run.begun or item.mark not in (" ", "~") or item.state.landed:
+            continue
+        if item.state.has_draft_plan:
+            held[item.id] = rs.PLAN_HELD_REASON
             continue
         for needed in rules.get(item.id, Rule()).after:
             other = by_id.get(needed)
@@ -548,18 +616,31 @@ def _held_items(
     return [{"id": name, "reason": reason} for name, reason in held.items()]
 
 
-def _before_barrier(items: list[RunItem], run: RunState) -> tuple[list[RunItem], RunItem | None]:
+def _waiting_for_approval(items: list[RunItem], held_ids: set[str], rules: dict[str, Rule]) -> set[str]:
+    """The held drafts, and the held items that need one of them."""
+    waiting: set[str] = set()
+    for item in items:
+        needs_one = any(needed in waiting for needed in rules.get(item.id, Rule()).after)
+        if item.id in held_ids and (item.state.has_draft_plan or needs_one):
+            waiting.add(item.id)
+    return waiting
+
+
+def _before_barrier(
+    items: list[RunItem], run: RunState, unapproved: set[str]
+) -> tuple[list[RunItem], RunItem | None]:
     """The items that can start in this run, and the item that holds back the others.
 
     A `pause=after` item is the last one that starts. An item with a bad option does
     not start, and neither do the items after it. A grouped item that reached the run
     branch in an earlier run paused that run already, so it does not pause this one.
+    An item in `unapproved` never starts, so its `pause=after` holds nothing back.
     """
     for position, item in enumerate(items):
         if item.problem and item.id not in run.begun:
             return items[:position], item
         paused_before = item.state.landed and item.id not in run.landed
-        if item.options.pauses and not paused_before:
+        if item.options.pauses and not paused_before and item.id not in unapproved:
             return items[: position + 1], item
     return items, None
 
@@ -607,6 +688,8 @@ def landed(items: list[RunItem], run: RunState, item_id: str) -> RunState:
     for item in items:
         if item.id == item_id or item.id not in run.begun or item.mark != "~" or item.id in run.busy:
             continue
+        if item.state.has_approved_plan:
+            continue  # the test for changed code covers it, and a run never writes its plan again
         planned = "plan" in item.state.completed and "impl" not in item.state.completed
         if planned and done.scope != () and (item.scope is None or done.scope is None or overlap(item.scope, done.scope)):
             stale = with_member(stale, item.id)
@@ -727,7 +810,7 @@ def read_rules(root: Path, run_id: str, run: RunState) -> dict[str, Rule]:
     return rules
 
 
-def _read_scope(folder: Path, mark: str, state: rs.ItemState) -> tuple[str, ...] | None:
+def read_scope(folder: Path, mark: str, state: rs.ItemState) -> tuple[str, ...] | None:
     """The files that an item changes. None while nothing says, and empty for an item that changes none."""
     profile = state.settings.profile
     if profile == "review":
@@ -736,6 +819,18 @@ def _read_scope(folder: Path, mark: str, state: rs.ItemState) -> tuple[str, ...]
     known = mark == "x" if profile == "quick" else "plan" in state.completed
     text = _read_optional(folder / SCOPE_FILE) if known else None
     return parse_scope(text) if text is not None else None
+
+
+def read_plan_paths(folder: Path) -> tuple[str, ...] | None:
+    """The files that a plan changes or relies on. None if `scope.json` does not give both lists."""
+    text = _read_optional(folder / SCOPE_FILE)
+    files, reads = (parse_scope(text), parse_reads(text)) if text is not None else (None, None)
+    return None if files is None or reads is None else tuple(sorted({*files, *reads}))
+
+
+def _changed_since_approval(root: Path, folder: Path, state: rs.ItemState) -> tuple[str, ...] | None:
+    paths = read_plan_paths(folder)
+    return None if paths is None else changed_plan_files(root, state.plan_gate.base, paths)
 
 
 def _open_groups(root: Path, entries: list[rq.Item]) -> set[str]:
@@ -770,7 +865,8 @@ def read_items(root: Path, run: RunState) -> list[RunItem]:
         stored = rs.read_state(folder)
         problem = "; ".join(entry.parsed.problems) if stored.options is None and entry.parsed.problems else None
         state = rs.with_queue_options(stored, entry)
-        scope = _read_scope(folder, entry.mark, state)
+        scope = read_scope(folder, entry.mark, state)
+        gated = state.has_approved_plan and "impl" not in state.completed and name in run.begun
         result.append(
             RunItem(
                 name,
@@ -782,6 +878,8 @@ def read_items(root: Path, run: RunState) -> list[RunItem]:
                 name in halts,
                 problem,
                 state.settings.group in open_groups,
+                parse_reads(_read_optional(folder / SCOPE_FILE) or "") or () if gated else (),
+                _changed_since_approval(root, folder, state) if gated else (),
             )
         )
     return result
@@ -911,6 +1009,7 @@ def next_plan(root: Path, run_id: str, stop_after: str | None, now: float) -> di
     blocked = rb.begin_blocker(run.budget, session, _ended(items, run))
     paused = (root / rs.PAUSE_FILE).exists()
     result = plan_next(items, run, read_rules(root, run_id, run), stop_after, paused, limit, blocked, now).to_json()
+    _note_changed_code(root, items, result["actions"])
     result["brake"] = brake
     result["start_watch"] = result["status"] == "waiting" and needs_watch(root, run_id, run, now)
     # The brakes act on what the account holds now, so the run state only keeps the worst case, for the report.
@@ -918,6 +1017,13 @@ def next_plan(root: Path, run_id: str, stop_after: str | None, now: float) -> di
     if lowest != run.lowest_limit or (blocked and blocked != run.begin_blocked):
         write_run_state(root, run_id, replace(run, lowest_limit=lowest, begin_blocked=blocked or run.begin_blocked))
     return result
+
+
+def _note_changed_code(root: Path, items: list[RunItem], actions: list[dict]) -> None:
+    blocked = {action["id"] for action in actions if action["action"] == "block"}
+    for item in items:
+        if item.id in blocked and item.changed != ():
+            write_changed_code_note(root / rs.ITEMS_DIR / item.id, item.state.plan_gate.base, item.changed)
 
 
 def outcome(root: Path, run_id: str, now: float) -> dict:
@@ -1032,7 +1138,7 @@ def main(argv: list[str] | None = None) -> int:
         result = run(args)
         if result is not None:
             rq.print_json(result)
-    except (ScheduleError, rs.StateError, rq.QueueError) as error:
+    except (ScheduleError, rs.StateError, rq.QueueError, rg.GitError) as error:
         print(f"relay_schedule.py: {error}", file=sys.stderr)
         return 1
     return 0

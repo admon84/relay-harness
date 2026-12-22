@@ -13,7 +13,7 @@ import argparse
 import json
 import re
 import sys
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -28,8 +28,14 @@ PAUSE_FILE = Path(".relay") / "PAUSE"
 HALT_DIR = Path(".relay") / "halt"
 CONFIG_FILE = Path(".relay") / "config.json"
 RUN_LOCK_FILE = "RUN.lock"
+PLAN_DRAFT = "draft"
+PLAN_APPROVED = "approved"
+PLAN_HELD_REASON = "its plan waits for your approval"
 MAX_FIX_ROUNDS = 2
 MAX_INTEGRATION_FAILURES = 2
+# `/relay:plan` holds the run lock while its planner reads the main checkout. The prefix keeps
+# its owner apart from a run in the same session, whose owner is the plain session id.
+PLAN_OWNER_PREFIX = "plan-"
 # Versions before 0.15.0 wrote the brief in a stage of its own, before the plan.
 REMOVED_STAGES = frozenset({"brief"})
 INTEGRATION_FAILURES = ("conflict", "check-failed")
@@ -59,6 +65,7 @@ BRANCH_REVIEW_FILE = "08-branch-review.md"
 SCOPE_FILE = "scope.json"
 MIN_EVIDENCE_CHARS = 3
 COMMIT_MESSAGE_FILE = "commit-message.txt"
+BLOCKED_FILE = "blocked.md"
 ANSWER_HEADING = "## Answer"
 INTEGRATION_FILE = "integration.md"
 COMMIT_TITLE_MAX_LENGTH = 72
@@ -113,6 +120,26 @@ class LoopState:
 
 
 @dataclass(frozen=True)
+class PlanGate:
+    """The approval of a plan that `/relay:plan` made. An item without one never waits for the user."""
+
+    status: str  # "draft" or "approved"
+    base: str  # the commit that the plan was written for
+
+    @property
+    def is_draft(self) -> bool:
+        return self.status == PLAN_DRAFT
+
+    @classmethod
+    def from_json(cls, data: dict) -> "PlanGate":
+        gate = cls(status=str(data["status"]), base=str(data["base"]))
+        # An unknown status must not read as an approval, or a run could build a plan that nobody read.
+        if gate.status not in (PLAN_DRAFT, PLAN_APPROVED):
+            raise ValueError(f"plan_gate has the unknown status {gate.status!r}")
+        return gate
+
+
+@dataclass(frozen=True)
 class ItemState:
     completed: tuple[str, ...] = ()
     review: LoopState = LoopState()
@@ -121,6 +148,7 @@ class ItemState:
     integration_failures: tuple[str, ...] = ()
     options: ro.Options | None = None  # None until `init` stores them
     landed: bool = False  # a grouped item whose code is on the run branch, before its late stages
+    plan_gate: PlanGate | None = None
 
     # Each loop is stored in the field named after its stage, so LOOPS and the
     # fields of this class must change together.
@@ -134,6 +162,14 @@ class ItemState:
     def settings(self) -> ro.Options:
         """The stored options, or the defaults for an item that stored none."""
         return self.options or ro.Options()
+
+    @property
+    def has_draft_plan(self) -> bool:
+        return self.plan_gate is not None and self.plan_gate.is_draft
+
+    @property
+    def has_approved_plan(self) -> bool:
+        return self.plan_gate is not None and not self.plan_gate.is_draft
 
     @property
     def quality_debt(self) -> bool:
@@ -155,6 +191,8 @@ class ItemState:
             data["options"] = self.options.to_json()
         if self.landed:
             data["landed"] = True
+        if self.plan_gate is not None:
+            data["plan_gate"] = asdict(self.plan_gate)
         return data
 
     @classmethod
@@ -167,6 +205,7 @@ class ItemState:
             integration_failures=tuple(data.get("integration_failures", ())),
             options=ro.Options.from_json(data["options"]) if "options" in data else None,
             landed=bool(data.get("landed", False)),
+            plan_gate=PlanGate.from_json(data["plan_gate"]) if "plan_gate" in data else None,
         )
 
 
@@ -180,6 +219,13 @@ class Step:
 
 
 def next_step(state: ItemState, stop_after: str | None = None) -> Step:
+    if state.integration_failures and state.has_approved_plan:
+        return Step(
+            "blocked",
+            f"the item did not fit the run branch ({state.integration_failures[-1]}), and a run does not"
+            " replace an approved plan. See integration.md. Run `/relay:plan <id>` to refresh the plan,"
+            " or to approve it as it is",
+        )
     if len(state.integration_failures) >= MAX_INTEGRATION_FAILURES:
         failures = ", ".join(state.integration_failures)
         return Step("blocked", f"the item did not fit the run branch twice ({failures}). See integration.md")
@@ -307,15 +353,33 @@ def reset_for_retry(state: ItemState) -> ItemState:
     if state.landed:
         return replace(state, completed=tuple(stage for stage in state.completed if stage not in ro.LATE_STAGES))
     kept = tuple(stage for stage in state.completed if stage == "plan")
-    return ItemState(completed=kept)
+    return ItemState(completed=kept, plan_gate=state.plan_gate)
+
+
+def draft_plan(state: ItemState, base: str) -> ItemState:
+    """`/relay:plan` starts or changes the plan, so the plan needs an approval before a run builds it.
+
+    The results of an earlier try go away, because the next build starts from this plan.
+    """
+    return ItemState(options=state.options, plan_gate=PlanGate(PLAN_DRAFT, base))
+
+
+def approve_plan(state: ItemState, base: str) -> ItemState:
+    """The user accepts the plan for the code at `base`. A run then starts at the implementation."""
+    if state.plan_gate is None:
+        raise StateError("the item has no plan from /relay:plan to approve")
+    return ItemState(completed=("plan",), options=state.options, plan_gate=PlanGate(PLAN_APPROVED, base))
 
 
 def reset_for_replan(state: ItemState) -> ItemState:
     """Plan again. An item that the run branch took in changed code that this plan reads.
 
     Only an item without code can plan again: after the implementation, the
-    integration test finds the same problem.
+    integration test finds the same problem. An approved plan belongs to the user, so a
+    run never writes it again.
     """
+    if state.has_approved_plan:
+        raise StateError("the user approved this plan, so a run cannot replace it")
     if state.completed != ("plan",):
         raise StateError("only an item with a plan, and no code, can plan again")
     return replace(state, completed=())
@@ -335,20 +399,21 @@ def record_integration_failure(state: ItemState, failure: str) -> ItemState:
     """A finished item did not fit the run branch.
 
     The first time, the item runs again from the plan stage, on the new tip. The
-    second time, the state stays and `next_step` reports it as blocked.
+    second time, the state stays and `next_step` reports it as blocked. With an
+    approved plan, that happens the first time, because a new plan needs the user.
     """
     if failure not in INTEGRATION_FAILURES:
         raise StateError(f"an integration failure is one of {', '.join(INTEGRATION_FAILURES)}")
     _require_stage(state, "finish")
     failures = state.integration_failures + (failure,)
-    if len(failures) >= MAX_INTEGRATION_FAILURES:
+    if state.has_approved_plan or len(failures) >= MAX_INTEGRATION_FAILURES:
         return replace(state, integration_failures=failures)
     return ItemState(integration_failures=failures, options=state.options)
 
 
 def archive_blocked_note(folder: Path) -> None:
     """Move blocked.md to blocked.previous.md, so stage agents read the question and the answer."""
-    blocked = folder / "blocked.md"
+    blocked = folder / BLOCKED_FILE
     if not blocked.exists():
         return
     previous = folder / "blocked.previous.md"
@@ -459,27 +524,42 @@ def _lock_holder(lock: Path) -> dict | None:
         raise StateError(f"cannot read {lock}: {error}. If no run is active, run `state unlock --force`") from error
 
 
-def answer_blocked(root: Path, queue_file: Path, item_id: str, answer: str) -> dict:
+def write_answer(folder: Path, answer: str) -> None:
+    """Add the answer of the user to blocked.md, where each stage agent reads it as a decision."""
+    note = folder / BLOCKED_FILE
+    question = note.read_text(encoding="utf-8").rstrip()
+    rq.write_text(note, f"{question}\n\n{ANSWER_HEADING}\n\n{answer.strip()}\n")
+
+
+def requeue_with_answer(root: Path, queue_file: Path, item_id: str, answer: str) -> None:
     """Write the answer of the user into blocked.md, and put the blocked item back in the queue.
 
     Every refusal comes before the first write, so a refusal changes neither file. The next run
-    moves blocked.md to blocked.previous.md, where each stage agent reads the answer as a decision.
+    moves blocked.md to blocked.previous.md. The caller makes sure that no run is active.
     """
-    text = answer.strip()
-    if not text:
+    if not answer.strip():
         raise StateError("the answer is empty")
-    holder = _lock_holder(rq.lock_path(root, RUN_LOCK_FILE))
-    if holder:
-        raise StateError(f"a run that started at {holder['started']} holds the run lock. Answer after it ends")
-    note = root / ITEMS_DIR / item_id / "blocked.md"
+    folder = root / ITEMS_DIR / item_id
     with rq.queue_lock(queue_file):
         new_queue = rq.requeue_item(rq.read_queue(queue_file), item_id)
-        if not note.is_file():
-            raise StateError(f"{note} does not exist, so item {item_id} has no question to answer")
-        question = note.read_text(encoding="utf-8").rstrip()
-        rq.write_text(note, f"{question}\n\n{ANSWER_HEADING}\n\n{text}\n")
+        if not (folder / BLOCKED_FILE).is_file():
+            raise StateError(f"{folder / BLOCKED_FILE} does not exist, so item {item_id} has no question to answer")
+        write_answer(folder, answer)
         rq.write_text(queue_file, new_queue)
+
+
+def answer_blocked(root: Path, queue_file: Path, item_id: str, answer: str) -> dict:
+    """Answer a blocked item while no run is active."""
+    holder = _lock_holder(rq.lock_path(root, RUN_LOCK_FILE))
+    if holder:
+        raise StateError(f"{_holder_name(holder)} holds the run lock. Answer after it ends")
+    requeue_with_answer(root, queue_file, item_id, answer)
     return {"id": item_id, "status": "queued"}
+
+
+def _holder_name(holder: dict) -> str:
+    kind = "a /relay:plan command" if holder["owner"].startswith(PLAN_OWNER_PREFIX) else "a run"
+    return f"{kind} that started at {holder['started']}"
 
 
 def touch_run_lock(lock: Path, now: datetime) -> None:
@@ -512,8 +592,8 @@ def acquire_run_lock(lock: Path, owner: str, now: datetime) -> None:
         holder = _lock_holder(lock)
         if holder and holder["owner"] != owner:
             raise StateError(
-                f"a run that started at {holder['started']} holds {lock}. Its last action was at {holder['heartbeat']}."
-                " If that run is not active, run `relay-script state unlock --force`"
+                f"{_holder_name(holder)} holds {lock}. Its last action was at {holder['heartbeat']}."
+                " If it is not active, run `relay-script state unlock --force`"
             )
         if holder:
             return
@@ -707,7 +787,7 @@ def read_state(folder: Path) -> ItemState:
         return ItemState()
     try:
         return ItemState.from_json(json.loads(path.read_bytes().decode("utf-8")))
-    except (ValueError, TypeError) as error:
+    except (ValueError, TypeError, KeyError) as error:
         raise StateError(f"cannot read {path}: {error}") from error
 
 
@@ -792,6 +872,9 @@ def render_dry_run(
         return "\n".join(lines + ["Nothing to run: no queued or in-progress items."]) + "\n"
     for item, state in entries:
         lines.append(f"{item.id or '(new)'} [{item.status}] {item.title}")
+        if state.has_draft_plan:
+            lines.append(f"  held: {PLAN_HELD_REASON}")
+            continue
         if state.options is None and item.parsed.problems:
             lines += [f"  error: {problem}" for problem in item.parsed.problems]
             continue
@@ -844,7 +927,7 @@ def _count_decisions(folder: Path) -> int:
 
 
 def _read_blocked_note(folder: Path) -> list[str]:
-    path = folder / "blocked.md"
+    path = folder / BLOCKED_FILE
     if not path.exists():
         return []
     lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]

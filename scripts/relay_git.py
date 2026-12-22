@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Questions about branches that more than one Relay script asks.
+"""Questions about branches and commits that more than one Relay script asks.
 
 `relay_worktree` imports `relay_queue`, so a rule that both need lives here.
 """
@@ -43,9 +43,34 @@ def remote_branches_named(root: Path, name: str) -> list[str]:
     return [short for short in short_names if short.partition("/")[2] == name]
 
 
+def current_branch(root: Path) -> str:
+    """The branch that is checked out, or an empty string for a detached HEAD."""
+    return _git(root, "branch", "--show-current").stdout.strip()
+
+
+def commit_id(root: Path, revision: str) -> str | None:
+    """The full hash of a commit, or None if the repository does not hold it."""
+    result = _git(root, "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}")
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def changed_files(root: Path, old: str, new: str) -> list[str] | None:
+    """The files that differ between two commits, or None if the repository does not hold one of them.
+
+    A renamed file gives both of its names. The commits can be on different branches.
+    """
+    commits = [commit_id(root, old), commit_id(root, new)]
+    if None in commits:
+        return None
+    result = _git(root, "diff", "--name-only", "-z", "--no-renames", *commits, "--")
+    if result.returncode:
+        raise GitError(f"cannot compare {old} with {new}: {result.stderr.strip()}")
+    return [name for name in result.stdout.split("\0") if name]
+
+
 def branches_containing(root: Path, commit: str) -> list[str]:
     """The local branches that contain `commit`. A commit that the repository does not hold is on none."""
-    if _git(root, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}").returncode:
+    if commit_id(root, commit) is None:
         return []
     result = _git(root, "for-each-ref", f"--contains={commit}", "--format=%(refname)", LOCAL_PREFIX)
     if result.returncode:

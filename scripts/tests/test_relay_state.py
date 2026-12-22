@@ -1356,5 +1356,62 @@ class OverviewTests(unittest.TestCase):
         self.assertEqual((overview["pending"], overview["counts"]["queued"]), ([], 0))
 
 
+class PlanGateTests(unittest.TestCase):
+    APPROVED = hs.ItemState(completed=("plan",), plan_gate=hs.PlanGate("approved", "abc"))
+
+    def test_the_gate_survives_a_round_trip_and_an_item_without_one_has_no_key(self):
+        self.assertEqual(hs.ItemState.from_json(self.APPROVED.to_json()), self.APPROVED)
+        self.assertEqual(self.APPROVED.to_json()["plan_gate"], {"status": "approved", "base": "abc"})
+        self.assertNotIn("plan_gate", hs.ItemState().to_json())
+        self.assertIsNone(hs.ItemState.from_json({}).plan_gate)
+
+    def test_a_gate_with_an_unknown_status_is_an_error_and_no_approval(self):
+        with tempfile.TemporaryDirectory() as name:
+            for gate in ({"status": "aproved", "base": "abc"}, {"status": "draft"}, "draft"):
+                (Path(name) / "state.json").write_text(json.dumps({"plan_gate": gate}), encoding="utf-8")
+                with self.subTest(gate=gate), self.assertRaisesRegex(hs.StateError, "cannot read"):
+                    hs.read_state(Path(name))
+
+    def test_a_new_draft_drops_the_results_of_an_earlier_try(self):
+        options = ro.Options((("pause", "after"),))
+        old = hs.ItemState(("plan",), options=options, commit="c", integration_failures=("conflict",))
+        self.assertEqual(hs.draft_plan(old, "abc"), hs.ItemState(options=options, plan_gate=hs.PlanGate("draft", "abc")))
+
+    def test_an_approval_needs_a_draft_and_completes_the_plan(self):
+        with self.assertRaises(hs.StateError):
+            hs.approve_plan(hs.ItemState(), "abc")
+        self.assertEqual(hs.approve_plan(hs.draft_plan(hs.ItemState(), "old"), "abc"), self.APPROVED)
+        self.assertEqual(hs.next_step(self.APPROVED).stage, "impl")
+
+    def test_a_retry_keeps_the_approval_and_the_plan(self):
+        built = hs.ItemState(("plan", "impl"), hs.LoopState(("fail",)), plan_gate=self.APPROVED.plan_gate, commit="c")
+        self.assertEqual(hs.reset_for_retry(built), self.APPROVED)
+
+    def test_an_approved_plan_is_never_written_again(self):
+        with self.assertRaisesRegex(hs.StateError, "approved"):
+            hs.reset_for_replan(self.APPROVED)
+
+    def test_the_first_failed_integration_blocks_an_approved_item_and_keeps_its_plan(self):
+        done = hs.ItemState(
+            hs.DONE_STAGES, hs.LoopState(("pass",)), hs.LoopState(("pass",)), plan_gate=self.APPROVED.plan_gate
+        )
+        for failure in hs.INTEGRATION_FAILURES:
+            failed = hs.record_integration_failure(done, failure)
+            step = hs.next_step(failed)
+            self.assertEqual(step.stage, "blocked")
+            self.assertIn(failure, step.reason)
+            self.assertIn("plan", failed.completed)
+            self.assertEqual(hs.next_step(hs.reset_for_retry(failed)).stage, "impl")
+
+    def test_the_dry_run_shows_a_draft_as_held(self):
+        item = rq.parse_items(["- [ ] A  <!-- id: a -->\n"])[0]
+        draft = hs.render_dry_run([(item, hs.draft_plan(hs.ItemState(), "abc"))], {}, {})
+        self.assertIn("  held: its plan waits for your approval\n", draft)
+        self.assertNotIn("planner", draft)
+        approved = hs.render_dry_run([(item, self.APPROVED)], {}, {})
+        self.assertNotIn("planner", approved)
+        self.assertIn("implementer", approved)
+
+
 if __name__ == "__main__":
     unittest.main()

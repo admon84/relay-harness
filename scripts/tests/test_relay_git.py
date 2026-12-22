@@ -50,6 +50,26 @@ class BranchTests(RepositoryTest):
         )
 
 
+class CommitTests(RepositoryTest):
+    def test_the_files_that_differ_between_commits_of_two_branches(self):
+        base = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "-c", "other", "main")
+        self.git("mv", "app.txt", "new name \u00e9.txt")
+        self.commit("Rename")
+
+        self.assertEqual(sorted(rg.changed_files(self.root, base, "HEAD")), ["app.txt", "new name \u00e9.txt"])
+        self.assertEqual(rg.changed_files(self.root, base, base), [])
+
+    def test_a_commit_that_is_gone_gives_no_list(self):
+        self.assertIsNone(rg.changed_files(self.root, "0" * 40, "HEAD"))
+        self.assertIsNone(rg.commit_id(self.root, "0" * 40))
+
+    def test_a_detached_head_is_on_no_branch(self):
+        self.assertTrue(rg.current_branch(self.root))
+        self.git("switch", "-q", "--detach")
+        self.assertEqual(rg.current_branch(self.root), "")
+
+
 class OutsideRepositoryTests(unittest.TestCase):
     def test_a_folder_without_git_is_an_error(self):
         with tempfile.TemporaryDirectory() as folder:

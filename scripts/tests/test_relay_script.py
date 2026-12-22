@@ -65,6 +65,12 @@ class RelayScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("0 lessons", result.stdout)
 
+    def test_runs_the_plan_script(self):
+        result = self.run_wrapper("plan", "--session", "s1", "approve", "missing")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no queue item has the id missing", result.stderr)
+
     def test_rejects_an_unknown_script(self):
         result = self.run_wrapper("other")
 

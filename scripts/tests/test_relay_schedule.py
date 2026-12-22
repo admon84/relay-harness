@@ -1246,5 +1246,108 @@ class GroupResumeTests(unittest.TestCase):
         self.assertEqual((kinds(result), result.held), ([("begin", "a")], []))
 
 
+def gated(status, completed=(), base="abc", **options):
+    values = ro.Options(tuple(options.items()))
+    return rs.ItemState(completed=completed, options=values, plan_gate=rs.PlanGate(status, base))
+
+
+class PlanGateTests(unittest.TestCase):
+    NAMES = ["a", "b", "c"]
+
+    def approved(self, **fields):
+        return sc.RunItem("b", 1, "B", "~", gated("approved", PLANNED), ("b.py",), **fields)
+
+    def test_a_draft_is_held_and_so_is_an_item_that_needs_it_and_the_others_start(self):
+        items = [entry("a", gated("draft"), " "), entry("b", mark=" "), entry("c", mark=" ")]
+        result = plan(items, make_run(self.NAMES), {"b": sc.Rule(("a",))})
+        self.assertEqual(kinds(result), [("begin", "c")])
+        self.assertEqual(
+            result.held,
+            [{"id": "a", "reason": "its plan waits for your approval"}, {"id": "b", "reason": "it needs a, which is held"}],
+        )
+
+    def test_a_draft_in_progress_is_held_too(self):
+        result = plan([entry("a", gated("draft"))], make_run(["a"]))
+        self.assertEqual((result.status, result.actions, len(result.held)), ("done", [], 1))
+
+    def test_a_draft_with_a_pause_does_not_stop_the_items_after_it(self):
+        items = [entry("a", gated("draft", pause="after"), " "), entry("b", mark=" ")]
+        result = plan(items, make_run(["a", "b"]))
+        self.assertEqual(kinds(result), [("begin", "b")])
+        self.assertIsNone(result.paused_by)
+
+    def test_an_item_with_a_pause_that_needs_a_draft_does_not_stop_the_items_after_it(self):
+        pausing = rs.ItemState(options=ro.Options((("pause", "after"),)))
+        items = [entry("a", gated("draft"), " "), entry("b", pausing, " "), entry("c", mark=" ")]
+        self.assertEqual(kinds(plan(items, make_run(self.NAMES), {"b": sc.Rule(("a",))})), [("begin", "c")])
+
+    def test_an_approved_item_with_a_pause_still_pauses_the_run(self):
+        items = [entry("a", gated("approved", PLANNED, pause="after"), " "), entry("b", mark=" ")]
+        result = plan(items, make_run(["a", "b"]))
+        self.assertEqual((kinds(result), result.paused_by), ([("begin", "a")], "a"))
+
+    def test_an_approved_item_begins_and_goes_to_the_implementation(self):
+        items = [entry("b", gated("approved", PLANNED), " ")]
+        self.assertEqual(kinds(plan(items, make_run(["b"]))), [("begin", "b")])
+        result = plan([self.approved()], make_run(["b"], ["b"]))
+        self.assertEqual(result.actions, [{"action": "stage", "id": "b", "stage": "impl"}])
+
+    def test_changed_code_blocks_an_approved_item_and_names_the_files(self):
+        changed = tuple(f"f{number}.py" for number in range(7))
+        (action,) = plan([self.approved(changed=changed)], make_run(["b"], ["b"])).actions
+        self.assertEqual(action["action"], "block")
+        self.assertIn("f4.py, and 2 more. Run `/relay:plan <id>`", action["reason"])
+
+    def test_a_scope_that_is_not_usable_blocks_an_approved_item(self):
+        (action,) = plan([self.approved(changed=None)], make_run(["b"], ["b"])).actions
+        self.assertEqual(action["action"], "block")
+
+    def test_an_approved_item_never_plans_again(self):
+        run = make_run(["a", "b"], ["a", "b"])
+        done = entry("a", FINISHED, scope=("b.py",))
+        run = sc.landed([done, self.approved()], run, "a")
+        self.assertEqual(run.stale, ())
+        result = plan([self.approved()], make_run(["b"], ["b"], stale=("b",)))
+        self.assertEqual(kinds(result), [("stage", "b")])
+
+    def test_an_approved_item_waits_for_an_earlier_item_that_changes_a_file_it_reads(self):
+        earlier = entry("a", rs.ItemState(completed=("plan",)), scope=("read.py",))
+        result = plan([earlier, self.approved(reads=("read.py",))], make_run(["a", "b"], ["a", "b"]))
+        self.assertEqual(kinds(result), [("stage", "a")])
+        self.assertIn("relies on it", result.waiting[0]["reason"])
+
+    def test_an_approved_item_does_not_start_in_the_same_step_as_an_integration(self):
+        earlier = entry("a", FINISHED, scope=("other.py",))
+        run = make_run(["a", "b"], ["a", "b"])
+        self.assertEqual(kinds(plan([earlier, self.approved()], run)), [("integrate", "a")])
+        busy = sc.mark_busy(run, "a", "integrate", None)
+        self.assertEqual(plan([earlier, self.approved()], busy).actions, [])
+
+    def test_the_reads_list_can_be_empty_but_not_missing(self):
+        self.assertEqual(sc.parse_reads('{"reads": ["./B.py", "a/"]}'), ("a", "b.py"))
+        self.assertEqual(sc.parse_reads('{"reads": []}'), ())
+        for text in ("x", "{}", '{"reads": "a"}', '{"reads": ["../a"]}'):
+            self.assertIsNone(sc.parse_reads(text), text)
+
+    def test_an_item_without_a_gate_ignores_the_reads_list(self):
+        self.assertEqual(sc.parse_scope('{"files": ["a.py"], "reads": ["b.py"]}'), ("a.py",))
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root / "QUEUE.md").write_text("- [~] A  <!-- id: a -->\n", encoding="utf-8")
+            folder = root / rs.ITEMS_DIR / "a"
+            rs.write_state(folder, rs.ItemState(completed=PLANNED))
+            (folder / rs.SCOPE_FILE).write_text('{"files": ["a.py"], "reads": ["b.py"]}', encoding="utf-8")
+            (item,) = sc.read_items(root, make_run(["a"], ["a"]))
+        self.assertEqual((item.scope, item.reads, item.changed), (("a.py",), (), ()))
+
+    def test_a_draft_keeps_its_group_open(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            text = "- [ ] A  <!-- id: a -->\n      relay: group=g\n"
+            (root / "QUEUE.md").write_text(text, encoding="utf-8")
+            rs.write_state(root / rs.ITEMS_DIR / "a", rs.ItemState(plan_gate=rs.PlanGate("draft", "abc")))
+            self.assertEqual(sc._open_groups(root, rq.parse_items(rq.split_lines(text))), {"g"})
+
+
 if __name__ == "__main__":
     unittest.main()

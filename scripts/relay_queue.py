@@ -247,15 +247,18 @@ def start_item(text: str, line: int, today: date) -> tuple[str, Item]:
     return new_text, _find_by_line(parse_items(split_lines(new_text)), line)
 
 
-def assign_ids(text: str, today: date, limit: int | None = None) -> tuple[str, list[Item]]:
+def assign_ids(
+    text: str, today: date, limit: int | None = None, line: int | None = None
+) -> tuple[str, list[Item]]:
     """Give an id to each of the first `limit` items to run, and keep every mark as it was.
 
     A run needs the ids of all its items before the first one starts, so that a
     schedule can name them. `start_item` keeps an id that an item already has.
+    With `line`, only the item at that line gets an id, wherever it is in the run order.
     """
     lines = split_lines(text)
     items = parse_items(lines)
-    chosen = pending_items(items)[:limit]
+    chosen = pending_items(items)[:limit] if line is None else [_find_by_line(items, line)]
     taken = {item.id for item in items if item.id}
     for item in chosen:
         if item.id:
@@ -324,6 +327,7 @@ class Added:
     after: str | None  # the pending item above the new one
     after_pauses: bool  # that item has pause=after, so a run stops before the new one
     later: tuple[str, ...]  # the pending items below the new one
+    line: int  # the line of the new item, for `assign_ids`
 
 
 def _describe_added(items: list[Item], first: int) -> Added:
@@ -336,6 +340,7 @@ def _describe_added(items: list[Item], first: int) -> Added:
         after=above.title if above else None,
         after_pauses=above is not None and above.parsed.options.pauses,
         later=tuple(item.title for item in pending[position + 1 :]),
+        line=new.line,
     )
 
 

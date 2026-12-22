@@ -179,6 +179,14 @@ class AssignIdsTests(unittest.TestCase):
         _, items = rq.assign_ids(text, TODAY)
         self.assertEqual([item.id for item in items], ["2026-12-06-same", "2026-12-06-same-2"])
 
+    def test_a_line_gives_an_id_to_that_item_only(self):
+        text = "- [~] A\n- [ ] B\n- [ ] C\n"
+        new_text, (item,) = rq.assign_ids(text, TODAY, line=2)
+        self.assertEqual((item.title, item.id), ("B", rq.make_item_id("B", TODAY, set())))
+        self.assertEqual(new_text, f"- [~] A\n- [ ] B  <!-- id: {item.id} -->\n- [ ] C\n")
+        with self.assertRaises(rq.QueueError):
+            rq.assign_ids(text, TODAY, line=9)
+
     def test_a_second_call_changes_nothing(self):
         once, _ = rq.assign_ids(SAMPLE, TODAY)
         twice, _ = rq.assign_ids(once, date(2026, 12, 9))
@@ -612,7 +620,7 @@ class PlacementTests(unittest.TestCase):
         text, added = self.add_grouped((" ", "A", "ui"), (" ", "B", "ui"), (" ", "C", None))
 
         self.assertEqual(titles(text), ["A", "B", "New", "C"])
-        self.assertEqual(added, rq.Added(title="New", after="B", after_pauses=False, later=("C",)))
+        self.assertEqual(added, rq.Added(title="New", after="B", after_pauses=False, later=("C",), line=5))
         self.assertEqual(rq.queue_problems(text), [])
 
     def test_a_blocked_item_holds_the_place_of_its_group(self):
