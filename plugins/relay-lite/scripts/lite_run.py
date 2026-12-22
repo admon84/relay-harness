@@ -700,7 +700,7 @@ def open_question(root: Path, item_id: str) -> str:
 def run_warnings(root: Path, run: Run) -> list[str]:
     warnings = []
     if run.commits and run.finisher != "done":
-        warnings.append(f"The finisher did not finish: {run.finisher}")
+        warnings.append(f"The finisher reported a problem: {run.finisher}")
     if extra := item_files(root, run):
         warnings.append(f"No commit holds these changes: {', '.join(extra)}")
     if changed := [name for name, digest in run.protected.items() if content_hash(root, name) != digest]:
