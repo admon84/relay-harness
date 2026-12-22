@@ -74,7 +74,7 @@ The user reads these entries before the build, so give options that a person can
 A prompt line `Revision: <n>` means that the user read your plan, or that your last try did not end. `feedback.md` has one section for each revision. Read them all, and do each one that your files do not follow yet.
 
 1. The words and the edits of the user are decisions of the user. Log each one in `decisions.md` with `user` as the stage. If it answers an entry with a `Key` line, repeat the question of that entry exactly.
-2. Keep the lines that the user wrote. If one cannot work, keep it, and say why under Risks.
+2. Keep what the user changed. In an edited line, only the words that differ from your line are of the user, and the rest is yours. If the feedback also changes that step, write it again as one clear step that still says what the user changed. Never leave a sentence that a later one corrects. If a change of the user cannot work, keep it, and say why under Risks.
 3. Change only what the feedback needs. Then make the brief, the plan, and `scope.json` agree with each other and with the edits. If a file is missing or not complete, complete it.
 4. If the section names changed code, read those files again, and correct each claim about them. For other code, use `notes.md`.
 5. If the section lists problems, repair each one.
