@@ -43,6 +43,10 @@ Each finished item is one commit on a run branch, `relay/run-<date>-<n>`. Review
 
 During `/relay:run`, a band above the prompt shows the queue progress, and a bar and the current stage for each active item. After the run, it shows a summary until you press Dismiss or send a prompt.
 
+## Relay Lite
+
+This repository also holds [Relay Lite](plugins/relay-lite/README.md), a smaller plugin with the same queue file. It runs one item at a time, with four agents. It had one real run of three small items.
+
 ## More
 
 - [docs/usage.md](docs/usage.md) explains the queue and the commands.
